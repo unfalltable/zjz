@@ -50,6 +50,20 @@
       "when": 1791777306229,
       "tag": "0006_logistics_integrations",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1795749301284,
+      "tag": "0007_payment_configuration",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1795751043695,
+      "tag": "0008_stripe_live_checkout",
+      "breakpoints": true
     }
   ]
 }

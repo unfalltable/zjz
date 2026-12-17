@@ -2,7 +2,7 @@
 
 import Image from "@/components/product-image";
 import { productOptionCopy } from "@/components/product-options";
-import { useEffect, useMemo, useRef, useState, useTransition, type ComponentProps } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition, type ComponentProps, type FormEvent } from "react";
 import {
   ArrowLeft,
   Check,
@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { CheckoutPaymentButton, paymentCopy, useCheckoutProviders } from "@/components/stripe-payment-button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
@@ -30,9 +31,9 @@ import {
 } from "@shared/catalog";
 import { useLiveCatalog, useStoreLocale } from "@/hooks/use-storefront";
 import { commerceCopy } from "@/lib/commerce-copy";
-import { clearCheckoutRetry, fetchLiveCatalog, flattenCatalogProducts, markCheckoutAttempted, parseShoppingBag, readBrowserValue, retryKeyFor, scrollWithoutMotion, shoppingBagNeedsReview, writeBrowserValue } from "@/lib/storefront";
+import { checkoutAttemptForRecovery, clearCheckoutRetry, fetchLiveCatalog, finishCheckoutAttempt, flattenCatalogProducts, markCheckoutAttempted, parseShoppingBag, readBrowserValue, retryKeyFor, scrollWithoutMotion, shoppingBagNeedsReview, shoppingBagSignature, writeBrowserValue } from "@/lib/storefront";
 import { variantLabel } from "@shared/variants";
-import { createPendingOrderAction, type CreateOrderResult } from "./actions";
+import { createPendingOrderAction } from "./actions";
 import { availableShippingMethod, fetchShippingQuotes, reviewShippingQuote } from "@/lib/shipping";
 import type { ShippingQuotesResponse } from "@shared/shipping";
 
@@ -85,7 +86,19 @@ export default function CheckoutPage() {
   const [marketing, setMarketing] = useState(false);
   const [hydrated, setHydrated] = useState(false);
   const [orderNumber, setOrderNumber] = useState<string | null>(null);
+  const [receiptEmail, setReceiptEmail] = useState("");
+  const providers = useCheckoutProviders();
+  const paymentAvailable = providers.length > 0;
+  const checkoutCopy = paymentCopy(locale, providers[0]);
+  const paymentNote = paymentAvailable ? {
+    en: "Stock and delivery are rechecked before payment. We reserve items while you pay.",
+    zh: "付款前会重新核对库存和配送，付款期间会为你预留商品。",
+    es: "Verificamos el inventario y el envío antes del pago. Reservamos los artículos mientras pagas.",
+  }[locale] : t.noReservation;
   const [submissionError, setSubmissionError] = useState("");
+  const [recoveryAttempt, setRecoveryAttempt] = useState<ReturnType<typeof checkoutAttemptForRecovery>>(null);
+  const [recoveredReceipt, setRecoveredReceipt] = useState(false);
+  const [recoveryError, setRecoveryError] = useState("");
   const [bagRecovered, setBagRecovered] = useState(false);
   const [storageUnavailable, setStorageUnavailable] = useState(false);
   const [savedTotalCents, setSavedTotalCents] = useState(0);
@@ -102,12 +115,13 @@ export default function CheckoutPage() {
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-    const restored = parseShoppingBag(readBrowserValue(CART_STORAGE_KEY));
-    const storedDestination = readBrowserValue(DESTINATION_STORAGE_KEY) as DestinationCode | null;
-    setCart(restored.bag);
-    setBagRecovered(restored.recovered);
-    if (storedDestination && Object.hasOwn(destinations, storedDestination)) setDestination(storedDestination);
-    setHydrated(true);
+      const restored = parseShoppingBag(readBrowserValue(CART_STORAGE_KEY));
+      const storedDestination = readBrowserValue(DESTINATION_STORAGE_KEY) as DestinationCode | null;
+      setCart(restored.bag);
+      setBagRecovered(restored.recovered);
+      setRecoveryAttempt(checkoutAttemptForRecovery(!new URLSearchParams(window.location.search).has("recover") && Object.keys(restored.bag).length > 0));
+      if (storedDestination && Object.hasOwn(destinations, storedDestination)) setDestination(storedDestination);
+      setHydrated(true);
     }, 0);
     return () => window.clearTimeout(timer);
   }, []);
@@ -121,7 +135,7 @@ export default function CheckoutPage() {
     [cart, cartLines]
   );
   const shippingItemsJson = JSON.stringify(Object.entries(cart).sort(([a], [b]) => a.localeCompare(b)).map(([id, quantity]) => ({ id, quantity })));
-  const quoteKey = `${destination}:${shippingItemsJson}:${cartLines.map((item) => `${item.id}:${item.priceCents}:${item.shippingWeightGrams}`).join(",")}`;
+  const quoteKey = `${destination}:${shippingItemsJson}:${cartLines.map((item) => `${item.id}:${item.priceCents}:${item.shippingWeightGrams}:${item.shippingDestinations?.join("/") ?? ""}`).join(",")}`;
   const quoteResponse = quoteState.key === quoteKey ? quoteState.response : null;
   const quoteError = quoteState.key === quoteKey && quoteState.error;
   const selectedQuote = quoteResponse?.quotes.find((quote) => quote.method === deliveryMethod);
@@ -129,7 +143,10 @@ export default function CheckoutPage() {
   const total = subtotal + (shipping ?? 0);
   const shippingUnavailable = shipping === null || quoteError;
   const tooManyLines = Object.keys(cart).length > MAX_BAG_LINES;
-  const shippingMessage = tooManyLines ? productOptionCopy[locale].bagFull : quoteError
+  const itemDestinationUnsupported = quoteResponse?.quotes.some((quote) => quote.reason === "item_destination_unsupported");
+  const shippingMessage = itemDestinationUnsupported
+    ? ({ en: "An item in your bag cannot ship here. Change your destination or remove the item.", zh: "购物袋中有商品无法配送到该地区。请更改收货地区或移除该商品。", es: "Un artículo de la bolsa no se puede enviar aquí. Cambia el destino o quita el artículo." })[locale]
+    : tooManyLines ? productOptionCopy[locale].bagFull : quoteError
     ? ({ en: "Shipping could not be quoted. Retry before continuing.", zh: "暂时无法获取运费，请重试后继续。", es: "No se pudo calcular el envío. Reintenta antes de continuar." })[locale]
     : ({ en: "No shipping service is currently available for this destination.", zh: "该目的地目前没有可用的配送服务。", es: "No hay un servicio de envío disponible para este destino." })[locale];
   const shippingChangedMessage = ({ en: "Shipping changed. Review the updated service and price before saving.", zh: "配送信息已变化，请重新核对配送服务和价格再保存。", es: "El envío ha cambiado. Revisa el servicio y el precio antes de guardar." })[locale];
@@ -220,30 +237,68 @@ export default function CheckoutPage() {
     submitPendingOrder();
   };
 
-  const acceptReceipt = (result: Extract<CreateOrderResult, { ok: true }>) => {
-    setOrderNumber(result.orderNumber);
-    setSavedTotalCents(result.totalCents);
-    const cleared = writeBrowserValue(CART_STORAGE_KEY, null);
-    const saved = writeBrowserValue("miova_last_order_v1", JSON.stringify({ order: result.orderNumber, paymentStatus: result.paymentStatus, createdAt: new Date().toISOString() }));
-    clearCheckoutRetry();
+  const acceptReceipt = (receipt: { orderNumber: string; totalCents: number }, key: string, bagSignature?: string, recovered = false, email = fields.email) => {
+    const { saved, alreadyCompleted } = finishCheckoutAttempt(key, true);
+    const currentBag = parseShoppingBag(readBrowserValue(CART_STORAGE_KEY)).bag;
+    const matches = saved && !alreadyCompleted && bagSignature !== undefined && shoppingBagSignature(currentBag) === bagSignature;
+    const cleared = !matches || writeBrowserValue(CART_STORAGE_KEY, null);
+    setCart(matches ? {} : currentBag);
+    setOrderNumber(receipt.orderNumber);
+    setReceiptEmail(email.trim().toLowerCase());
+    setSavedTotalCents(receipt.totalCents);
+    setRecoveredReceipt(recovered);
+    setRecoveryAttempt(null);
     lastAttemptRef.current = null;
     setNeedsConfirmation(false);
     setStorageUnavailable(!cleared || !saved);
-    setCart({});
     scrollWithoutMotion();
   };
 
+  const recoverPreviousReceipt = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!recoveryAttempt || submittingRef.current) return;
+    const attempt = recoveryAttempt;
+    const email = new FormData(event.currentTarget).get("email");
+    submittingRef.current = true;
+    setRecoveryError("");
+    startSubmit(async () => {
+      try {
+        const response = await fetch("/api/v1/orders/recover", {
+          method: "POST", cache: "no-store", signal: AbortSignal.timeout(15_000),
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ idempotencyKey: attempt.key, email }),
+        });
+        if (!response.ok) {
+          setRecoveryError(response.status === 404 ? t.recoveryNotFound : response.status === 422 ? t.invalidEmail : t.recoveryError);
+        } else {
+          const receipt = await response.json();
+          if (!receipt || typeof receipt !== "object") throw new Error("invalid_receipt");
+          const { ok, orderNumber, totalCents } = receipt as Record<string, unknown>;
+          if (ok !== true || typeof orderNumber !== "string" || !/^MW-\d{5,8}$/.test(orderNumber)
+            || typeof totalCents !== "number" || !Number.isSafeInteger(totalCents) || totalCents < 0) throw new Error("invalid_receipt");
+          acceptReceipt({ orderNumber, totalCents }, attempt.key, attempt.bagSignature, true, typeof email === "string" ? email : "");
+          return;
+        }
+      } catch { setRecoveryError(t.recoveryError); }
+      finally { submittingRef.current = false; }
+      window.setTimeout(() => errorSummaryRef.current?.focus(), 0);
+    });
+  };
+
   const confirmPreviousSave = () => {
-    if (submittingRef.current || !lastAttemptRef.current) return;
+    const input = lastAttemptRef.current;
+    if (submittingRef.current || !input || typeof input.idempotencyKey !== "string") return;
+    const key = input.idempotencyKey;
     submittingRef.current = true;
     startSubmit(async () => {
       try {
         // Recovery must not be blocked by a product becoming unavailable after the accepted request.
-        const result = await createPendingOrderAction(lastAttemptRef.current);
-        if (result.ok) acceptReceipt(result);
+        const result = await createPendingOrderAction(input);
+        if (result.ok) acceptReceipt(result, key, shoppingBagSignature(cart));
         else {
           setSubmissionError(t.saveError);
           if (result.status !== 503) {
+            finishCheckoutAttempt(key, false);
             setNeedsConfirmation(false);
             if (result.code === "shipping_quote_changed" || result.code === "shipping_unavailable") reviewUpdatedShipping();
             else if (result.code === "price_quote_changed") reviewUpdatedPrices();
@@ -296,13 +351,15 @@ export default function CheckoutPage() {
           items: Object.entries(cart).sort(([a], [b]) => a.localeCompare(b)).map(([id, quantity]) => ({ id, quantity })),
         };
         const idempotencyKey = await retryKeyFor(input);
-        markCheckoutAttempted(idempotencyKey);
+        const bagSignature = shoppingBagSignature(cart);
+        markCheckoutAttempted(idempotencyKey, bagSignature);
         lastAttemptRef.current = { ...input, idempotencyKey };
         requestSent = true;
         const result = await createPendingOrderAction(lastAttemptRef.current);
         if (!result.ok) {
           setNeedsConfirmation(result.status === 503);
           if (result.code === "idempotency_conflict") clearCheckoutRetry();
+          else if (result.status !== 503) finishCheckoutAttempt(idempotencyKey, false);
           if (result.code === "price_quote_changed") {
             reviewUpdatedPrices();
           } else if (result.code === "shipping_quote_changed" || result.code === "shipping_unavailable") {
@@ -313,7 +370,7 @@ export default function CheckoutPage() {
           window.setTimeout(() => errorSummaryRef.current?.focus(), 0);
           return;
         }
-        acceptReceipt(result);
+        acceptReceipt(result, idempotencyKey, bagSignature);
       } catch {
         setNeedsConfirmation(requestSent);
         setSubmissionError(requestSent ? t.unknownResult : t.saveError);
@@ -346,8 +403,20 @@ export default function CheckoutPage() {
     );
   }
 
-  if (!hydrated || catalogLoading) {
-    return <main className="checkout-loading" aria-busy="true" role="status"><span className="brand-mark" aria-hidden="true">M</span><p>{t.preparing}</p></main>;
+  if (recoveryAttempt) {
+    return (
+      <main className="checkout-empty">
+        <Clock3 aria-hidden="true" />
+        <h1>{t.recoverCheckout}</h1>
+        <p>{t.recoveryHint}</p>
+        <form onSubmit={recoverPreviousReceipt} className="grid w-full max-w-sm gap-4 text-left">
+          <label className="checkout-field"><span>{t.email}</span><Input name="email" type="email" autoComplete="email" maxLength={254} disabled={isSubmitting} required /></label>
+          {recoveryError && <div className="checkout-error-summary" role="alert" tabIndex={-1} ref={errorSummaryRef}>{recoveryError}</div>}
+          <Button type="submit" disabled={isSubmitting}>{isSubmitting ? t.loading : t.recoverCheckout}</Button>
+          <Button type="button" variant="outline" disabled={isSubmitting} onClick={() => { setRecoveryAttempt(null); setRecoveryError(""); }}>{t.back}</Button>
+        </form>
+      </main>
+    );
   }
 
   if (orderNumber) {
@@ -356,16 +425,21 @@ export default function CheckoutPage() {
         <div className="checkout-success-card">
           <span className="success-icon" aria-hidden="true"><Check /></span>
           <p className="checkout-kicker">{t.saved}</p>
-          <h1>{t.savedTitle}</h1>
-          <p><strong>{orderNumber}</strong> · {t.savedBody}</p>
+          <h1>{recoveredReceipt ? t.recoveredReceiptTitle : t.savedTitle}</h1>
+          <p><strong>{orderNumber}</strong>{!recoveredReceipt && !paymentAvailable && ` · ${t.savedBody}`}</p>
           <p>{t.estimate}: <strong>${(savedTotalCents / 100).toFixed(2)} USD</strong></p>
-          <p>{t.noReservation}</p><p>{t.dutyNote}</p>
+          {!recoveredReceipt && <><p>{paymentNote}</p><p>{t.dutyNote}</p></>}
           {storageUnavailable && <p role="status">{t.storage}</p>}
+          {paymentAvailable && receiptEmail && providers.map(provider => <CheckoutPaymentButton key={provider} provider={provider} orderNumber={orderNumber} email={receiptEmail} locale={locale} />)}
           <div className="checkout-success-actions"><a className="checkout-primary-link" href={`/track?order=${encodeURIComponent(orderNumber)}`}>{t.track}</a><a className="checkout-secondary-link" href="/">{t.continueShopping}</a></div>
-          <p className="prototype-note">{t.status}</p>
+          {!recoveredReceipt && !paymentAvailable && <p className="prototype-note">{t.status}</p>}
         </div>
       </main>
     );
+  }
+
+  if (!hydrated || catalogLoading) {
+    return <main className="checkout-loading" aria-busy="true" role="status"><span className="brand-mark" aria-hidden="true">M</span><p>{t.preparing}</p></main>;
   }
 
   if (catalogError) {
@@ -396,7 +470,7 @@ export default function CheckoutPage() {
         <Progress value={progress} />
       </div>
 
-      <div className="checkout-demo-note"><ShieldCheck aria-hidden="true" /><span>{t.paused}</span></div>
+      <div className="checkout-demo-note"><ShieldCheck aria-hidden="true" /><span>{paymentAvailable ? checkoutCopy.next : t.paused}</span></div>
       {bagRecovered && <p className="store-bag-notice" role="status">{t.recovered}</p>}
 
       <div className="checkout-layout">
@@ -461,10 +535,10 @@ export default function CheckoutPage() {
 
           {step === 3 && (
             <form className="checkout-form" onSubmit={(event) => { event.preventDefault(); moveForward(); }} noValidate>
-              <div className="payment-heading payment-paused"><Clock3 aria-hidden="true" /><div><strong>{t.paymentPending}</strong></div><span className="payment-status-pill">{t.noCharge}</span></div>
+              <div className="payment-heading payment-paused"><Clock3 aria-hidden="true" /><div><strong>{paymentAvailable ? checkoutCopy.pay : t.paymentPending}</strong></div><span className="payment-status-pill">{t.noCharge}</span></div>
               <div className="payment-paused-panel">
                 <div><ShieldCheck aria-hidden="true" /><span><strong>{t.draft}</strong><small>{t.noCard}</small></span></div>
-                <p>{t.noReservation}</p>
+                <p>{paymentNote}</p>
               </div>
               <div className="checkout-inline-actions"><Button variant="outline" type="button" onClick={() => setStep(2)} disabled={isSubmitting}>{t.back}</Button><Button type="submit" className="checkout-next" disabled={isSubmitting || invalidBag || shippingUnavailable}><LockKeyhole aria-hidden="true" />{isSubmitting ? t.saving : `${t.save} · $${total.toFixed(2)}`}</Button></div>
             </form>
@@ -477,7 +551,7 @@ export default function CheckoutPage() {
           <dl className="summary-totals"><div><dt>{t.subtotal}</dt><dd>${subtotal.toFixed(2)}</dd></div><div><dt>{t.shipping}</dt><dd>{shipping === null ? "—" : shipping === 0 ? t.free : `$${shipping.toFixed(2)}`}</dd></div><div><dt>{t.duties}</dt><dd>{t.notCalculated}</dd></div><div className="summary-total"><dt>{t.estimate}</dt><dd><small>USD</small>{shipping === null ? "—" : `$${total.toFixed(2)}`}</dd></div></dl>
           {shippingUnavailable && <div role="status"><p>{!quoteResponse && !quoteError && !tooManyLines ? shippingLoadingText : shippingMessage}</p>{!tooManyLines && (quoteError || quoteResponse) && <Button variant="outline" onClick={retryShipping}>{t.retry}</Button>}</div>}
           <p>{t.dutyNote}</p>
-          <div className="summary-trust"><div><LockKeyhole aria-hidden="true" /><span><strong>{t.noCharge}</strong><small>{t.noReservation}</small></span></div></div>
+          <div className="summary-trust"><div><LockKeyhole aria-hidden="true" /><span><strong>{t.noCharge}</strong><small>{paymentNote}</small></span></div></div>
         </aside>
       </div>
     </main>

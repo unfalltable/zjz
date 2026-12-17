@@ -3,6 +3,7 @@
 import { env } from "cloudflare:workers";
 import { z } from "zod";
 
+import { refreshStripeBuyerPayment } from "@backend/services/stripe-order-payment";
 import { trackStorefrontOrder } from "@backend/db/storefront";
 import { getPublicFulfillment } from "@backend/db/public-fulfillment";
 import type { TrackActionState } from "./action-state";
@@ -31,17 +32,20 @@ export async function lookupOrderAction(
   }
 
   try {
-    const order = await trackStorefrontOrder(
-      ownerId,
-      parsed.data.orderNumber,
-      parsed.data.email.toLowerCase()
-    );
+    const buyer = { orderNumber: parsed.data.orderNumber, email: parsed.data.email.toLowerCase() };
+    let order = await trackStorefrontOrder(ownerId, buyer.orderNumber, buyer.email);
     if (!order) {
       return {
         kind: "not_found",
         message: "We could not match that order number and email. Check both and try again.",
         order: null,
       };
+    }
+
+    if (order.paymentStatus === "pending") {
+      // Use the provider's verified state if the customer returned before the webhook.
+      const paid = await refreshStripeBuyerPayment(ownerId, buyer).catch(() => false);
+      if (paid) order = await trackStorefrontOrder(ownerId, buyer.orderNumber, buyer.email) ?? order;
     }
 
     // Explicit projection: TypeScript narrowing alone does not remove receipt PII at runtime.

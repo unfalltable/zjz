@@ -221,3 +221,44 @@ export const logisticsTrackingJobs = sqliteTable("logistics_tracking_jobs", {
   uniqueIndex("idx_logistics_tracking_owner_shipment").on(table.ownerId, table.shipmentId),
   index("idx_logistics_tracking_poll").on(table.ownerId, table.nextAttemptAt),
 ]);
+
+export const paymentSettings = sqliteTable("payment_settings", {
+  ownerId: text("owner_id").primaryKey().notNull(),
+  settingsJson: text("settings_json").notNull(),
+  version: integer("version").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (table) => [
+  check("payment_settings_valid_json", sql`json_valid(${table.settingsJson})`),
+  check("payment_settings_version", sql`${table.version} >= 1`),
+]);
+
+export const paymentSandboxTests = sqliteTable("payment_sandbox_tests", {
+  ownerId: text("owner_id").notNull(),
+  provider: text("provider").notNull(),
+  reference: text("reference").notNull(),
+  providerSessionId: text("provider_session_id"),
+  state: text("state").notNull(),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.ownerId, table.provider] }),
+  check("payment_sandbox_provider", sql`${table.provider} IN ('stripe', 'paypal', 'airwallex')`),
+  check("payment_sandbox_state", sql`${table.state} IN ('creating', 'waiting', 'passed', 'closed')`),
+]);
+
+export const stripeCheckoutAttempts = sqliteTable("stripe_checkout_attempts", {
+  id: text("id").primaryKey().notNull(),
+  ownerId: text("owner_id").notNull(),
+  orderId: text("order_id").notNull().references(() => orders.id),
+  amountCents: integer("amount_cents").notNull(),
+  sessionId: text("session_id"),
+  state: text("state").notNull(),
+  expiresAt: integer("expires_at").notNull(),
+  createdAt: text("created_at").notNull(),
+}, (table) => [
+  uniqueIndex("idx_stripe_checkout_session").on(table.sessionId),
+  uniqueIndex("idx_stripe_checkout_active_order").on(table.ownerId, table.orderId)
+    .where(sql`${table.state} IN ('creating','open')`),
+  check("stripe_checkout_amount", sql`${table.amountCents} BETWEEN 50 AND 99999999`),
+  check("stripe_checkout_state", sql`${table.state} IN ('creating','open','paid','expired')`),
+]);

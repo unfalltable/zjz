@@ -25,7 +25,7 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
   ]),
   {
-    files: ["backend/api/user_account/**/*.{js,cjs}"],
+    files: ["backend/api/user_account/**/*.{js,cjs}", "backend/api/account/**/*.cjs"],
     rules: {
       // This independent service uses CommonJS; keep its other checks enabled.
       "@typescript-eslint/no-require-imports": "off",

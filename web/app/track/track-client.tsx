@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useEffect, useState } from "react";
 import {
   ArrowLeft,
   Check,
@@ -14,11 +14,14 @@ import {
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { CheckoutPaymentButton, paymentCopy, useCheckoutProviders } from "@/components/stripe-payment-button";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import type { OrderStatus } from "@shared/ops-types";
 import type { StoreLocale } from "@shared/catalog";
 import { useStoreLocale } from "@/hooks/use-storefront";
+import { commerceCopy } from "@/lib/commerce-copy";
+import { checkoutAttemptForRecovery } from "@/lib/storefront";
 import { lookupOrderAction } from "./actions";
 import { initialTrackState, type TrackActionState } from "./action-state";
 import "./tracking.css";
@@ -35,7 +38,7 @@ const text = {
     searching: "Finding order…",
     back: "Back to store",
     payment: "Payment pending",
-    paymentBody: "Nothing was charged. This unpaid request does not reserve stock or arrange dispatch. Availability must be checked again before payment.",
+    paymentBody: "Payment has not been confirmed. We check availability before opening checkout and arrange dispatch after payment and review.",
     destination: "Destination",
     delivery: "Delivery",
     route: "Fulfillment route",
@@ -62,7 +65,7 @@ const text = {
     searching: "查询中…",
     back: "返回商城",
     payment: "待支付",
-    paymentBody: "目前未产生扣款。未付款需求不锁定库存，也不安排发货；未来付款前须重新确认可售情况。",
+    paymentBody: "付款尚未确认。打开付款页前会检查库存，确认到账并审核后才会安排发货。",
     destination: "目的地",
     delivery: "配送方式",
     route: "履约路线",
@@ -83,7 +86,7 @@ const text = {
   es: {
     title: "Consulta una solicitud.", body: "Usa el número y el correo de la solicitud guardada.",
     order: "Número de solicitud", email: "Correo electrónico", submit: "Buscar solicitud", searching: "Buscando…", back: "Volver a la tienda",
-    payment: "Pago pendiente", paymentBody: "No se cobró nada. Esta solicitud no reserva existencias ni programa el envío. La disponibilidad debe revisarse antes de pagar.",
+    payment: "Pago pendiente", paymentBody: "El pago está pendiente de confirmación. Comprobamos las existencias antes del pago y preparamos el envío tras confirmarlo y revisar el pedido.",
     destination: "Destino", delivery: "Envío", route: "Ruta prevista", total: "Importe de la solicitud", placed: "Guardada", updated: "Última actualización",
     marketplace: "Envío del vendedor", self: "Preparación propia", supplier: "Proveedor", split: "Varias rutas",
     language: "Idioma", notFound: "No encontramos esa combinación de número y correo. Revisa ambos y reintenta.",
@@ -122,8 +125,16 @@ const statusText: Record<Locale, Record<OrderStatus, string>> = {
   es: { payment_pending: "Pago pendiente", purchase: "Abastecimiento", packing: "Preparación", handoff: "Entrega al transportista", transit: "En tránsito internacional", delivered: "Entregado" },
 };
 
-export function TrackClient({ initialOrderNumber }: { initialOrderNumber: string }) {
+export function TrackClient({ initialOrderNumber, returnedFromPayment }: { initialOrderNumber: string; returnedFromPayment?: boolean }) {
   const [state, action, pending] = useActionState(lookupOrderAction, initialTrackState);
+  const [canRecover, setCanRecover] = useState(false);
+  const [buyerEmail, setBuyerEmail] = useState("");
+  const providers = useCheckoutProviders();
+  const paymentAvailable = providers.length > 0;
+  useEffect(() => {
+    const timer = window.setTimeout(() => setCanRecover(Boolean(checkoutAttemptForRecovery(false))), 0);
+    return () => window.clearTimeout(timer);
+  }, []);
   const [locale, setLocale] = useStoreLocale();
   const t = text[locale];
 
@@ -140,7 +151,13 @@ export function TrackClient({ initialOrderNumber }: { initialOrderNumber: string
           <p className="checkout-kicker">MIOVA / TRACKING</p>
           <h1 id="track-title">{t.title}</h1>
           <p className="track-intro">{t.body}</p>
-          <form action={action} className="track-form">
+          {canRecover && <a className="checkout-secondary-link" href="/checkout?recover=1">{commerceCopy(locale).recoverCheckout}</a>}
+          {returnedFromPayment && <p role="status">{paymentCopy(locale, providers[0]).returned}</p>}
+          <form action={action} className="track-form" onSubmit={(event) => {
+            const email = new FormData(event.currentTarget).get("email");
+            setBuyerEmail(typeof email === "string" ? email.trim() : "");
+          }}>
+            {returnedFromPayment && <input type="hidden" name="refreshPayment" value="1" />}
             <label className="checkout-field"><span>{t.order}</span><Input name="orderNumber" defaultValue={initialOrderNumber} placeholder="MW-123456" autoComplete="off" required /></label>
             <label className="checkout-field"><span>{t.email}</span><Input name="email" type="email" autoComplete="email" required /></label>
             <Button className="checkout-next" type="submit" disabled={pending}><Search aria-hidden="true" />{pending ? t.searching : t.submit}</Button>
@@ -150,6 +167,8 @@ export function TrackClient({ initialOrderNumber }: { initialOrderNumber: string
 
         <section className="track-result" aria-live="polite">
           {state.order ? <OrderResult order={state.order} locale={locale} /> : <TrackEmpty locale={locale} />}
+          {paymentAvailable && !pending && buyerEmail && state.order?.paymentStatus === "pending" && state.order.reviewStatus !== "cancelled" &&
+            providers.map(provider => <CheckoutPaymentButton key={provider + state.order!.orderNumber} provider={provider} orderNumber={state.order!.orderNumber} email={buyerEmail} locale={locale} />)}
         </section>
       </div>
     </main>
@@ -180,7 +199,7 @@ function OrderResult({ order, locale }: { order: NonNullable<TrackActionState["o
       </ol>}
       {!!order.shipments.length && <section className="tracking-packages" aria-label={({en:"Packages",zh:"包裹物流",es:"Paquetes"})[locale]}>
         <h3>{({en:"Packages",zh:"包裹物流",es:"Paquetes"})[locale]}</h3>
-        <p>{({en:"Milestones below are entered manually by the store, not live carrier scans. Open the carrier link for carrier-provided tracking.",zh:"以下节点为商家人工登记，不是承运商实时扫描。承运商实际轨迹请打开快递查询链接。",es:"Los hitos se registran manualmente, no son escaneos en vivo. Abre el enlace del transportista para consultar su seguimiento."})[locale]}</p>
+        <p>{({en:"The store updates these milestones. Open the carrier link for detailed tracking.",zh:"以下节点由商城更新。详细轨迹请打开承运商查询链接。",es:"La tienda actualiza estos estados. Abre el enlace del transportista para ver el seguimiento completo."})[locale]}</p>
         {order.shipments.map((shipment) => <article key={`${shipment.carrierName}:${shipment.trackingNumber}`}>
           <strong>{shipment.carrierName}</strong><span>{shipment.trackingNumber}</span><span>{({shipped:{en:"Dispatched",zh:"已发货",es:"Enviado"},transit:{en:"In transit",zh:"运输中",es:"En tránsito"},delivered:{en:"Delivered",zh:"已送达",es:"Entregado"}})[shipment.status][locale]}</span>
           {shipment.trackingUrl && <a href={shipment.trackingUrl} target="_blank" rel="noopener noreferrer">{({en:"Carrier tracking",zh:"承运商查询",es:"Seguimiento del transportista"})[locale]}</a>}

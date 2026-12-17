@@ -9,6 +9,7 @@
     "test:account": "node --test user_account/user_account_api.test.cjs account/tests/*.test.cjs"
   },
   "dependencies": {
+    "@waffo/waffo-node": "3.4.0",
     "apple-signin-auth": "2.1.0",
     "bcrypt": "6.0.0",
     "cookie-parser": "1.4.7",

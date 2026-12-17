@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireStoreOperator } from "@backend/http/admin-access";
 import { reviewOrder, createShipment, updateShipment, createAfterSale, updateAfterSale } from "@backend/db/admin-commerce";
+import { reconcileOrderPayment } from "@backend/services/stripe-order-payment";
 import { saveShippingRule, saveCarrier } from "@backend/db/shipping";
 import { fulfillmentModes } from "@shared/ops-types";
 import { shippingMethods, shippingCountries } from "@shared/shipping";
@@ -34,7 +35,7 @@ async function execute<S extends z.ZodTypeAny>(schema: S, input: unknown, work: 
     const result = await work(owner, parsed.data);
     if (!result.ok) return state("error", result.message ?? `操作未保存（${result.code ?? "unknown"}），请刷新后检查。`);
     revalidatePath("/ops"); revalidatePath("/");
-    return state("success", success);
+    return state("success", result.message ?? success);
   } catch (error) {
     // Do not log order addresses, form bodies, credentials or database statements.
     console.error("Admin operation failed", error instanceof Error ? error.name : "unknown_error");
@@ -51,6 +52,12 @@ export async function reviewOrderAction(_previous: OpsActionState, data: FormDat
     { orderNumber: data.get("orderNumber"), expectedVersion: data.get("expectedVersion"), decision: data.get("decision"), note: data.get("note") },
     (owner, value) => reviewOrder(owner, value.orderNumber, value.expectedVersion, value.decision, value.note),
     "订单审核已保存。资料确认不代表收款；未付款仍禁止发货。");
+}
+export async function reconcileOrderPaymentAction(_previous: OpsActionState, data: FormData) {
+  return execute(z.object({ orderNumber }),
+    { orderNumber: data.get("orderNumber") },
+    (owner, value) => reconcileOrderPayment(owner, value.orderNumber),
+    "已完成支付状态核对。");
 }
 export async function createShipmentAction(_previous: OpsActionState, data: FormData) {
   return execute(z.object({ orderNumber, expectedVersion: version, fulfillmentMode: z.enum(fulfillmentModes),

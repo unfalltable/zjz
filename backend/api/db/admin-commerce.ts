@@ -1,16 +1,20 @@
 import { getD1 } from "./index";
-import { resolveCarrierTracking } from "./shipping";
+import { quoteShipping, resolveCarrierTracking } from "./shipping";
+import { getStorefrontProduct } from "./catalog";
+import { destinations } from "@shared/catalog";
+import { shippingCountries, shippingMethods, shipsToCountry, type ShippingMethod } from "@shared/shipping";
+import { isSupplierProductUrl } from "@shared/shipping";
 import type { FulfillmentMode } from "@shared/ops-types";
 import type { AdminAfterSale, AdminAfterSalesPage, AdminOrderDetail, AdminOrderLine, AdminOrderSummary, AdminOrdersPage, AdminShipment, CreateAfterSaleInput, CreateShipmentInput, OperationResult, ShipmentLineInput, UpdateAfterSaleInput, UpdateShipmentInput } from "@shared/admin-commerce";
 
 type Statement = ReturnType<ReturnType<typeof getD1>["prepare"]>;
-type RawOrder = AdminOrderSummary & { id: string; lineItemsJson: string | null; phone: string | null; postalCode: string | null; shippingAddress: string | null; deliveryMethod: string | null; shippingCents: number; fulfillmentMode: FulfillmentMode; reviewNote: string | null };
-type Product = { id: string; sku: string; stock: number; reserved: number; version: number };
+type RawOrder = AdminOrderSummary & { id: string; source: string; lineItemsJson: string | null; phone: string | null; postalCode: string | null; shippingAddress: string | null; deliveryMethod: string | null; shippingCents: number; fulfillmentMode: FulfillmentMode; reviewNote: string | null };
+type Product = { id: string; sku: string; storefrontId: string | null; stock: number; reserved: number; version: number };
 type Reservation = { id: string; productId: string; sku: string; quantity: number; remaining: number; shipped: number };
 type RawShipment = Omit<AdminShipment, "lines"> & { orderId: string; linesJson: string };
 type RawAfterSale = Omit<AdminAfterSale, "lines" | "restocked"> & { orderId: string; linesJson: string; restocked: number };
 const orderColumns = `id, order_number AS orderNumber, customer_name AS customerName, customer_email AS customerEmail,
-  destination, product_name AS productName, amount_cents AS amountCents, currency, payment_status AS paymentStatus,
+  source, destination, product_name AS productName, amount_cents AS amountCents, currency, payment_status AS paymentStatus,
   status, review_status AS reviewStatus, review_note AS reviewNote, version, created_at AS createdAt, updated_at AS updatedAt,
   phone, postal_code AS postalCode, shipping_address AS shippingAddress, delivery_method AS deliveryMethod,
   shipping_cents AS shippingCents, fulfillment_mode AS fulfillmentMode, line_items_json AS lineItemsJson`;
@@ -57,7 +61,7 @@ async function readReservations(ownerId: string, orderId: string): Promise<Reser
   return (await getD1().prepare(`SELECT id,product_id AS productId,sku,quantity,remaining,shipped FROM order_reservations WHERE owner_id=? AND order_id=?`).bind(ownerId, orderId).all<Reservation>()).results;
 }
 async function readProducts(ownerId: string, lines: ShipmentLineInput[]): Promise<Product[]> {
-  return Promise.all(lines.map(async (line) => getD1().prepare(`SELECT id,sku,stock,reserved,version FROM products WHERE owner_id=? AND sku=?`).bind(ownerId, line.sku).first<Product>())).then((rows) => rows.filter((row): row is Product => row !== null));
+  return Promise.all(lines.map(async (line) => getD1().prepare(`SELECT id,sku,stock,reserved,version,storefront_id AS storefrontId FROM products WHERE owner_id=? AND sku=?`).bind(ownerId, line.sku).first<Product>())).then((rows) => rows.filter((row): row is Product => row !== null));
 }
 async function readCases(ownerId: string, orderId: string): Promise<RawAfterSale[]> {
   return (await getD1().prepare(`SELECT ${afterSaleColumns} FROM after_sales a JOIN orders o ON o.id=a.order_id AND o.owner_id=a.owner_id WHERE a.owner_id=? AND a.order_id=?`).bind(ownerId, orderId).all<RawAfterSale>()).results;
@@ -84,11 +88,12 @@ export async function getAdminAfterSales(ownerId: string, query = "", page = 1):
 
 export async function getAdminOrderDetail(ownerId: string, number: string): Promise<AdminOrderDetail | null> {
   const order = await readOrder(ownerId, number); if (!order) return null;
-  const [reservations, packages, cases, audit] = await Promise.all([
+  const [reservations, packages, cases, audit, activeLink] = await Promise.all([
     readReservations(ownerId, order.id),
     getD1().prepare(`SELECT ${shipmentColumns} FROM shipments s JOIN orders o ON o.id=s.order_id AND o.owner_id=s.owner_id WHERE s.owner_id=? AND s.order_id=? ORDER BY s.created_at,s.id`).bind(ownerId, order.id).all<RawShipment>(),
     readCases(ownerId, order.id),
     getD1().prepare(`SELECT id,action,note,details_json AS details,actor_id AS actorId,created_at AS createdAt FROM admin_order_audit WHERE owner_id=? AND order_id=? ORDER BY created_at DESC,id DESC LIMIT 200`).bind(ownerId, order.id).all<AdminOrderDetail["auditEvents"][number]>(),
+    activeStripeOrderLink(ownerId, order.id),
   ]);
   const lines = orderLines(order.lineItemsJson) ?? [];
   for (const line of lines) {
@@ -96,7 +101,25 @@ export async function getAdminOrderDetail(ownerId: string, number: string): Prom
     line.reservedQuantity = reservation?.remaining ?? 0; line.shippedQuantity = reservation?.shipped ?? 0;
     line.afterSaleQuantity = cases.filter((item) => item.status !== "rejected").reduce((sum, item) => sum + (safeLines(item.linesJson).find((entry) => entry.sku === line.sku)?.quantity ?? 0), 0);
   }
-  return { ...summary(order), phone: order.phone, postalCode: order.postalCode, shippingAddress: order.shippingAddress, deliveryMethod: order.deliveryMethod, shippingCents: order.shippingCents, fulfillmentMode: order.fulfillmentMode, reviewNote: order.reviewNote, lines, shipments: packages.results.map(shipment), afterSales: cases.map(afterSale), auditEvents: audit.results };
+  const toSource = lines.filter((line) => line.fulfillmentMode !== "self" && line.reservedQuantity > 0);
+  if (order.paymentStatus === "paid" && order.reviewStatus === "confirmed" && toSource.length) {
+    const products = await getD1().prepare(`SELECT p.sku,
+      CASE WHEN json_valid(p.metadata_json) THEN json_extract(p.metadata_json, '$.supplierProductUrl') END AS variantUrl,
+      CASE WHEN json_valid(g.metadata_json) THEN json_extract(g.metadata_json, '$.supplierProductUrl') END AS groupUrl
+      FROM products p LEFT JOIN products g ON g.id=p.product_group_id AND g.owner_id=p.owner_id
+      WHERE p.owner_id=? AND p.sku IN (${toSource.map(() => "?").join(",")})`)
+      .bind(ownerId, ...toSource.map((line) => line.sku)).all<{ sku: string; variantUrl: unknown; groupUrl: unknown }>();
+    for (const line of toSource) {
+      const product = products.results.find(({ sku }) => sku === line.sku);
+      const link = [product?.variantUrl, product?.groupUrl].find((value): value is string =>
+        typeof value === "string" && value.length <= 2048 && isSupplierProductUrl(value));
+      if (link) line.supplierProductUrl = link;
+    }
+  }
+  const activeCheckout = activeLink && (activeLink.state === "creating" || activeLink.state === "open")
+    ? { id: activeLink.id, provider: checkoutProvider(activeLink), state: activeLink.state, expiresAt: activeLink.expiresAt, createdAt: activeLink.createdAt }
+    : null;
+  return { ...summary(order), phone: order.phone, postalCode: order.postalCode, shippingAddress: order.shippingAddress, deliveryMethod: order.deliveryMethod, shippingCents: order.shippingCents, fulfillmentMode: order.fulfillmentMode, reviewNote: order.reviewNote, lines, shipments: packages.results.map(shipment), afterSales: cases.map(afterSale), auditEvents: audit.results, activeCheckout };
 }
 
 // Every mutation is one atomic D1/SQLite batch. The CHECK gate verifies the complete
@@ -136,6 +159,10 @@ export async function reviewOrder(ownerId: string, number: string, expectedVersi
   const reservations = await readReservations(ownerId, order.id);
   const now = new Date().toISOString(); const guards = [orderGuard(ownerId, order)]; const statements: Statement[] = [];
   if (decision === "cancel") {
+    const paymentOpen = await getD1().prepare("SELECT 1 FROM stripe_checkout_attempts WHERE owner_id=? AND order_id=? AND state='open'")
+      .bind(ownerId, order.id).first();
+    if (paymentOpen) return fail("payment_in_progress", "The customer has an open checkout. Confirm its outcome before cancelling this order.");
+    guards.push({ sql: "NOT EXISTS(SELECT 1 FROM stripe_checkout_attempts WHERE owner_id=? AND order_id=? AND state='open')", values: [ownerId, order.id] });
     const shipped = await getD1().prepare(`SELECT count(*) AS count FROM shipments WHERE owner_id=? AND order_id=?`).bind(ownerId, order.id).first<{ count: number }>();
     if (shipped?.count) return fail("already_shipped", "Dispatched orders require an after-sale case, not cancellation.");
     guards.push({ sql: `NOT EXISTS(SELECT 1 FROM shipments WHERE owner_id=? AND order_id=?)`, values: [ownerId, order.id] });
@@ -160,17 +187,23 @@ export async function reviewOrder(ownerId: string, number: string, expectedVersi
     if (order.paymentStatus === "paid") {
       const lines = validatedLines;
       if (reservations.length) {
-        if (order.reviewStatus === "confirmed" && lines.every((line) => reservations.find((item) => item.sku === line.sku)?.quantity === line.quantity)) return ok("Already confirmed and reserved.");
-        return fail("inventory_inconsistent", "Existing reservations require reconciliation.");
-      }
-      if (["handoff", "transit", "delivered"].includes(order.status)) return fail("legacy_fulfillment", "This legacy order already reports dispatch. Reconcile historical shipments before adding reservations.");
-      const products = await readProducts(ownerId, lines); if (products.length !== lines.length) return fail("product_missing", "An ordered SKU no longer exists.");
-      for (const line of lines) {
-        const product = products.find((item) => item.sku === line.sku)!;
-        if (product.stock - product.reserved < line.quantity) return fail("insufficient_stock", `Insufficient available stock for ${line.sku}.`);
-        guards.push(productGuard(ownerId, product, "stock-reserved>=?", [line.quantity]));
-        statements.push(getD1().prepare(`UPDATE products SET reserved=reserved+?,version=version+1,updated_at=? WHERE owner_id=? AND id=? AND version=?`).bind(line.quantity, now, ownerId, product.id, product.version));
-        statements.push(getD1().prepare(`INSERT INTO order_reservations(id,owner_id,order_id,product_id,sku,quantity,remaining,created_at) VALUES(?,?,?,?,?,?,?,?)`).bind(crypto.randomUUID(), ownerId, order.id, product.id, line.sku, line.quantity, line.quantity, now));
+        const matching = reservations.length === lines.length && lines.every((line) =>
+          reservations.find((item) => item.sku === line.sku)?.quantity === line.quantity);
+        if (!matching) return fail("inventory_inconsistent", "Existing reservations require reconciliation.");
+        if (order.reviewStatus === "confirmed") return ok("Already confirmed and reserved.");
+        if (reservations.some((item) => item.shipped || item.remaining !== item.quantity)) {
+          return fail("inventory_inconsistent", "Existing reservations require reconciliation.");
+        }
+      } else {
+        if (["handoff", "transit", "delivered"].includes(order.status)) return fail("legacy_fulfillment", "This legacy order already reports dispatch. Reconcile historical shipments before adding reservations.");
+        const products = await readProducts(ownerId, lines); if (products.length !== lines.length) return fail("product_missing", "An ordered SKU no longer exists.");
+        for (const line of lines) {
+          const product = products.find((item) => item.sku === line.sku)!;
+          if (product.stock - product.reserved < line.quantity) return fail("insufficient_stock", `Insufficient available stock for ${line.sku}.`);
+          guards.push(productGuard(ownerId, product, "stock-reserved>=?", [line.quantity]));
+          statements.push(getD1().prepare(`UPDATE products SET reserved=reserved+?,version=version+1,updated_at=? WHERE owner_id=? AND id=? AND version=?`).bind(line.quantity, now, ownerId, product.id, product.version));
+          statements.push(getD1().prepare(`INSERT INTO order_reservations(id,owner_id,order_id,product_id,sku,quantity,remaining,created_at) VALUES(?,?,?,?,?,?,?,?)`).bind(crypto.randomUUID(), ownerId, order.id, product.id, line.sku, line.quantity, line.quantity, now));
+        }
       }
     } else if (order.paymentStatus !== "pending") return fail("payment_ineligible", "Only pending or paid orders can be confirmed.");
     else if (order.reviewStatus === "confirmed") return ok("Recipient details already confirmed; payment is still pending.");
@@ -272,4 +305,165 @@ export async function updateAfterSale(ownerId: string, id: string, expectedVersi
   statements.push(getD1().prepare(`UPDATE after_sales SET status=?,note=?,restocked=CASE WHEN ?=1 THEN 1 ELSE restocked END,version=version+1,updated_at=? WHERE owner_id=? AND id=? AND version=?`).bind(target[input.action], input.note.trim(), input.action === "receive" && input.restock ? 1 : 0, now, ownerId, id, row.version));
   statements.push(advanceOrder(ownerId, order, now));
   return atomic(ownerId, order, `after_sale_${input.action}`, input.note.trim(), { caseId: id, from: row.status, to: target[input.action], restocked: Boolean(input.restock), refundExecuted: false, paymentStatusUnchanged: true }, guards, statements);
+}
+
+export type StripeOrderLink = {
+  id: string; orderId: string; orderNumber: string; amountCents: number; expiresAt: number;
+  sessionId: string | null; state: "creating" | "open" | "paid" | "expired"; createdAt: string;
+};
+const stripeColumns = `a.id,a.order_id AS orderId,o.order_number AS orderNumber,a.amount_cents AS amountCents,
+  a.expires_at AS expiresAt,a.session_id AS sessionId,a.state,a.created_at AS createdAt`;
+async function readStripeLink(ownerId: string, where: "id" | "order_id", value: string) {
+  return getD1().prepare(`SELECT ${stripeColumns} FROM stripe_checkout_attempts a
+    JOIN orders o ON o.owner_id=a.owner_id AND o.id=a.order_id WHERE a.owner_id=? AND a.${where}=?
+    ${where === "order_id" ? "AND a.state IN ('creating','open')" : ""} LIMIT 1`)
+    .bind(ownerId, value).first<StripeOrderLink>();
+}
+export function lookupStripeLink(ownerId: string, reference: string) {
+  return readStripeLink(ownerId, "id", reference);
+}
+
+export function activeStripeOrderLink(ownerId: string, orderId: string) {
+  return readStripeLink(ownerId, "order_id", orderId);
+}
+
+export async function listExpiredCheckoutLinks(ownerId: string, limit = 5): Promise<StripeOrderLink[]> {
+  const safeLimit = Math.max(1, Math.min(20, Math.floor(limit)));
+  const now = Math.floor(Date.now() / 1000);
+  const rows = await getD1().prepare(`SELECT ${stripeColumns} FROM stripe_checkout_attempts a
+    JOIN orders o ON o.owner_id=a.owner_id AND o.id=a.order_id
+    WHERE a.owner_id=? AND a.state='open' AND a.expires_at<=? AND o.payment_status='pending' AND o.review_status!='cancelled'
+    ORDER BY a.expires_at ASC LIMIT ?`).bind(ownerId, now, safeLimit).all<StripeOrderLink>();
+  return rows.results;
+}
+
+export async function expireStaleCreatingLinks(ownerId: string, orderId?: string): Promise<number> {
+  const now = Math.floor(Date.now() / 1000);
+  const statement = orderId
+    ? getD1().prepare(`UPDATE stripe_checkout_attempts SET state='expired' WHERE owner_id=? AND order_id=? AND state='creating' AND expires_at<=?`).bind(ownerId, orderId, now)
+    : getD1().prepare(`UPDATE stripe_checkout_attempts SET state='expired' WHERE owner_id=? AND state='creating' AND expires_at<=?`).bind(ownerId, now);
+  return (await statement.run()).meta.changes ?? 0;
+}
+
+export async function readOrderPaymentTarget(ownerId: string, number: string) {
+  const order = await readOrder(ownerId, number);
+  return order ? { id: order.id, orderNumber: order.orderNumber, customerEmail: order.customerEmail, paymentStatus: order.paymentStatus, reviewStatus: order.reviewStatus } : null;
+}
+
+export async function stripeBuyerOrder(ownerId: string, number: string, email: string) {
+  const order = await readOrder(ownerId, number);
+  return order?.source === "storefront" && order.customerEmail?.toLowerCase() === email ? order : null;
+}
+
+// Keep the original table and its unique active-order index for both gateways.
+// Stripe references are UUIDs. Waffo requires at most 32 characters.
+export function checkoutProvider(link: Pick<StripeOrderLink, "id">): "waffo" | "stripe" {
+  return /^w[a-f0-9]{31}$/.test(link.id) ? "waffo" : "stripe";
+}
+export async function prepareStripeLink(ownerId: string, order: RawOrder, provider: "stripe" | "waffo" = "stripe") {
+  const db = getD1();
+  const now = Math.floor(Date.now() / 1000);
+  // A failed creation has never exposed a checkout URL and holds no inventory.
+  await db.prepare(`UPDATE stripe_checkout_attempts SET state='expired'
+    WHERE owner_id=? AND order_id=? AND state='creating' AND expires_at<=?`).bind(ownerId, order.id, now).run();
+  const existing = await readStripeLink(ownerId, "order_id", order.id);
+  if (existing) return existing;
+  await db.prepare(`INSERT INTO stripe_checkout_attempts(id,owner_id,order_id,amount_cents,state,expires_at,created_at)
+    SELECT ?,owner_id,id,amount_cents,'creating',?,? FROM orders
+    WHERE owner_id=? AND id=? AND version=? AND source='storefront' AND payment_status='pending'
+      AND review_status!='cancelled' ON CONFLICT DO NOTHING`)
+    .bind(provider === "waffo" ? "w" + crypto.randomUUID().replaceAll("-", "").slice(1) : crypto.randomUUID(), now + 45 * 60, new Date().toISOString(), ownerId, order.id, order.version).run();
+  return readStripeLink(ownerId, "order_id", order.id);
+}
+
+export async function reserveStripeCheckout(ownerId: string, link: StripeOrderLink, sessionId: string) {
+  const order = await readOrder(ownerId, link.orderNumber);
+  if (!order || order.id !== link.orderId || order.paymentStatus !== "pending" || order.reviewStatus === "cancelled" ||
+      order.currency !== "USD" || order.amountCents !== link.amountCents) return conflict();
+  const lines = orderLines(order.lineItemsJson);
+  const country = shippingCountries.find((value) => order.destination.endsWith(`, ${destinations[value].en}`));
+  const method = shippingMethods.find((value) => value === order.deliveryMethod) as ShippingMethod | undefined;
+  if (!lines || !country || !method) return fail("order_changed", "Review the items and delivery again before paying.");
+
+  const db = getD1();
+  const now = new Date().toISOString();
+  const guards = [orderGuard(ownerId, order), {
+    sql: `EXISTS(SELECT 1 FROM stripe_checkout_attempts WHERE owner_id=? AND id=? AND state='creating' AND expires_at>?)
+      AND NOT EXISTS(SELECT 1 FROM order_reservations WHERE owner_id=? AND order_id=?)
+      AND EXISTS(SELECT 1 FROM payment_settings WHERE owner_id=? AND json_extract(settings_json,?)=1)`,
+    values: [ownerId, link.id, Math.floor(Date.now() / 1000), ownerId, order.id, ownerId, `$.${checkoutProvider(link)}LiveEnabled`],
+  }];
+  const products = await readProducts(ownerId, lines);
+  const statements: Statement[] = [];
+  let weightGrams = 0, subtotalCents = 0;
+  for (const line of lines) {
+    const product = products.find((item) => item.sku === line.sku);
+    const item = product?.storefrontId ? await getStorefrontProduct(ownerId, product.storefrontId) : null;
+    if (!product || !item || item.inventory < line.quantity || product.stock - product.reserved < line.quantity) {
+      return fail("stock_changed", "Stock changed. Review your items before paying.");
+    }
+    if (item.priceCents !== line.priceCents || !shipsToCountry(item.shippingDestinations, country) ||
+        item.fulfillmentMode !== line.fulfillmentMode) return fail("order_changed", "The price or delivery changed. Review a new checkout before paying.");
+    weightGrams += (item.shippingWeightGrams ?? 500) * line.quantity;
+    subtotalCents += line.priceCents * line.quantity;
+    guards.push(productGuard(ownerId, product,
+      `status='active' AND stock-reserved>=? AND (product_group_id IS NULL OR EXISTS(
+        SELECT 1 FROM products root WHERE root.id=products.product_group_id AND root.owner_id=products.owner_id AND root.status='active'))`,
+      [line.quantity]));
+    statements.push(
+      db.prepare("UPDATE products SET reserved=reserved+?,version=version+1,updated_at=? WHERE owner_id=? AND id=? AND version=?")
+        .bind(line.quantity, now, ownerId, product.id, product.version),
+      db.prepare("INSERT INTO order_reservations(id,owner_id,order_id,product_id,sku,quantity,remaining,created_at) VALUES(?,?,?,?,?,?,?,?)")
+        .bind(crypto.randomUUID(), ownerId, order.id, product.id, line.sku, line.quantity, line.quantity, now),
+    );
+  }
+  const quote = await quoteShipping(ownerId, { country, method, subtotalCents, weightGrams });
+  if (!quote.available || quote.shippingCents !== order.shippingCents ||
+      subtotalCents + order.shippingCents !== order.amountCents) {
+    return fail("order_changed", "The shipping quote changed. Review a new checkout before paying.");
+  }
+  statements.push(
+    db.prepare("UPDATE stripe_checkout_attempts SET state='open',session_id=? WHERE owner_id=? AND id=? AND state='creating'")
+      .bind(sessionId, ownerId, link.id),
+    advanceOrder(ownerId, order, now),
+  );
+  return atomic(ownerId, order, `${checkoutProvider(link)}_checkout_opened`, null, { reference: link.id, amountCents: link.amountCents }, guards, statements);
+}
+
+export async function settleStripeCheckout(ownerId: string, link: StripeOrderLink, state: "paid" | "expired") {
+  if (link.state === state || link.state === "paid" || link.state === "expired") return ok();
+  if (link.state !== "open" || !link.sessionId) return conflict();
+  const order = await readOrder(ownerId, link.orderNumber);
+  if (!order || order.id !== link.orderId || order.paymentStatus !== "pending" || order.reviewStatus === "cancelled" ||
+      order.amountCents !== link.amountCents || order.currency !== "USD") return conflict();
+  const db = getD1();
+  const now = new Date().toISOString();
+  const guards = [orderGuard(ownerId, order), {
+    sql: "EXISTS(SELECT 1 FROM stripe_checkout_attempts WHERE owner_id=? AND id=? AND session_id=? AND state='open')",
+    values: [ownerId, link.id, link.sessionId],
+  }];
+  const statements: Statement[] = [
+    db.prepare("UPDATE stripe_checkout_attempts SET state=? WHERE owner_id=? AND id=? AND state='open'")
+      .bind(state, ownerId, link.id),
+  ];
+  if (state === "expired") {
+    const holds = await readReservations(ownerId, order.id);
+    const products = await readProducts(ownerId, holds);
+    for (const hold of holds) {
+      const product = products.find((item) => item.id === hold.productId);
+      if (!product || hold.shipped || product.reserved < hold.remaining) return conflict();
+      guards.push(productGuard(ownerId, product, "reserved>=?", [hold.remaining]));
+      statements.push(db.prepare("UPDATE products SET reserved=reserved-?,version=version+1,updated_at=? WHERE owner_id=? AND id=? AND version=?")
+        .bind(hold.remaining, now, ownerId, product.id, product.version));
+    }
+    statements.push(db.prepare("DELETE FROM order_reservations WHERE owner_id=? AND order_id=?").bind(ownerId, order.id),
+      advanceOrder(ownerId, order, now));
+  } else {
+    statements.push(db.prepare(`UPDATE orders SET payment_status='paid',status='purchase',progress=22,version=version+1,updated_at=?
+        WHERE owner_id=? AND id=? AND version=?`).bind(now, ownerId, order.id, order.version));
+  }
+  const result = await atomic(ownerId, order, `${checkoutProvider(link)}_${state === "paid" ? "payment_confirmed" : "checkout_expired"}`,
+    null, { reference: link.id, sessionId: link.sessionId, amountCents: link.amountCents }, guards, statements);
+  if (!result.ok && (await lookupStripeLink(ownerId, link.id))?.state === state) return ok();
+  return result;
 }

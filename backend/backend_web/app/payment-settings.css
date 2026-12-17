@@ -1,0 +1,15 @@
+.payment-settings-layout { display: grid; gap: 16px; }
+.payment-settings-panel { display: grid; align-content: start; gap: 14px; padding: clamp(16px, 3vw, 28px); }
+.payment-settings-panel h2, .payment-settings-panel h3, .payment-settings-panel p { margin: 0; }
+.payment-settings-panel h2 { font-size: 1.25rem; }
+.payment-settings-panel h3 { font-size: 1rem; }
+.payment-channel-config { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: end; gap: 12px; padding: 12px 0; border-top: 1px solid var(--admin-line); }
+.payment-channel-config h3 { grid-column: 1 / -1; }
+.payment-materials { list-style: disc; padding-inline-start: 1.25rem; display: grid; gap: 8px; }
+.payment-settings-panel code { overflow-wrap: anywhere; }
+.payment-provider-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.payment-provider { display: grid; gap: 12px; min-width: 0; }
+.payment-provider details summary { cursor: pointer; padding-block: 10px; }
+@media (max-width: 540px) {
+  .payment-channel-config { grid-template-columns: minmax(0, 1fr); }
+}
