@@ -176,3 +176,31 @@ test('blocked accounts cannot receive a fresh login OTP but retain the same publ
   const result = await request('/api/account/email/login/send-code', { email: 'blocked@example.test', captcha_token: 'fixture-captcha-a' });
   assert.equal(result.status, 200); assert.equal(result.json.success, true); assert.equal(stored.length, 0); assert.equal(sends, 0);
 });
+
+test('Resend delivers a single verification email and never falls back to SMTP', async () => {
+  const env = { ACCOUNT_EMAIL_PROVIDER: 'resend', ACCOUNT_EMAIL_FROM: 'mail@example.org', RESEND_API_KEY: 're_' + 'fixture'.repeat(3) };
+  const requests = [];
+  const delivery = createDelivery({ env }, { fetch: async (url, options) => {
+    requests.push([url, options]);
+    return Response.json({ id: crypto.randomUUID() });
+  } });
+  assert.equal(delivery.capabilities.email, true);
+  await delivery.sendEmailCode('user@example.org', '123456');
+  assert.equal(requests.length, 1);
+  const [[url, options]] = requests;
+  assert.equal(url, 'https://api.resend.com/emails');
+  assert.equal(options.redirect, 'error');
+  assert.deepEqual(JSON.parse(options.body).to, ['user@example.org']);
+  assert.match(JSON.parse(options.body).text, /123456/);
+  assert.equal(options.headers.Authorization, 'Bearer ' + env.RESEND_API_KEY);
+  assert.ok(!options.body.includes(env.RESEND_API_KEY));
+  await assert.rejects(delivery.sendEmailCode('other@example.org\r\nbcc: bad', '123456'));
+  assert.equal(requests.length, 1);
+  for (const override of [{ RESEND_API_KEY: '' }, { ACCOUNT_EMAIL_FROM: 'onboarding@resend.dev' }, { ACCOUNT_EMAIL_PROVIDER: 'typo' }]) {
+    assert.equal(createDelivery({ env: { ...env, ...override } }).capabilities.email, false);
+  }
+  for (const response of [Response.json({}, { status: 429 }), Response.json({ error: 'invalid' })]) {
+    const fail = createDelivery({ env }, { fetch: async () => response });
+    await assert.rejects(fail.sendEmailCode('user@example.org', '123456'), { code: 'delivery_failed' });
+  }
+});

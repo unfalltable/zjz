@@ -48,8 +48,10 @@ async function start(environment = process.env) {
   const database = environment.MYSQL_DATABASE || environment.DB_NAME;
   const user = environment.MYSQL_USER || environment.DB_USER;
   const password = environment.MYSQL_PASSWORD ?? environment.DB_PASSWORD;
-  if (!database || !user || (config.production && !password)) throw new Error('Configure a dedicated MySQL account database and credentials.');
-  const dbPool = require('mysql2/promise').createPool({ host: environment.MYSQL_HOST || environment.DB_HOST || '127.0.0.1', port: Number(environment.MYSQL_PORT || environment.DB_PORT || 3306), user, password: password || '', database,
+  const socketPath = environment.MYSQL_SOCKET;
+  if (socketPath && !require('node:path').isAbsolute(socketPath)) throw new Error('MYSQL_SOCKET must be absolute.');
+  if (!database || !user || (config.production && !password && !socketPath)) throw new Error('Configure a dedicated MySQL account database and credentials.');
+  const dbPool = require('mysql2/promise').createPool({ socketPath, host: environment.MYSQL_HOST || environment.DB_HOST || '127.0.0.1', port: Number(environment.MYSQL_PORT || environment.DB_PORT || 3306), user, password: password || '', database,
     waitForConnections: true, connectionLimit: 10, queueLimit: 100, connectTimeout: 10000, supportBigNumbers: true, bigNumberStrings: true, timezone: 'Z' });
   const redisClient = require('redis').createClient({ url: environment.REDIS_URL || 'redis://127.0.0.1:6379', socket: { connectTimeout: 10000, reconnectStrategy: false } });
   redisClient.on('error', () => { /* Do not log drivers: URLs may contain credentials. */ });
