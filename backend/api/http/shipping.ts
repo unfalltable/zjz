@@ -3,7 +3,7 @@ import { z } from "zod";
 import { MAX_BAG_LINES } from "@shared/catalog";
 import { getStorefrontProduct } from "@backend/db/catalog";
 import { getShippingSettings, quoteShippingFromSettings } from "@backend/db/shipping";
-import { shippingCountries, shippingMethods, type ShippingQuotesResponse } from "@shared/shipping";
+import { shipsToCountry, shippingCountries, shippingMethods, type ShippingQuotesResponse } from "@shared/shipping";
 import { errorResponse, HttpError, json } from "./json";
 
 const requestSchema = z.object({
@@ -27,11 +27,13 @@ export async function GET(request: Request) {
     if (!ownerId) throw new HttpError(503, "Shipping quotes are temporarily unavailable.");
     let subtotalCents = 0;
     let weightGrams = 0;
+    let destinationSupported = true;
     for (const item of parsed.data.items) {
       const product = await getStorefrontProduct(ownerId, item.id);
       if (!product || item.quantity > product.inventory || !Number.isSafeInteger(product.priceCents)) {
         throw new HttpError(422, "An item is no longer available in the requested quantity.");
       }
+      destinationSupported &&= shipsToCountry(product.shippingDestinations, parsed.data.country);
       const weight = product.shippingWeightGrams ?? 500;
       if (!Number.isSafeInteger(weight) || weight < 1 || weight > 1_000_000) throw new Error("invalid_product_shipping_weight");
       subtotalCents += product.priceCents! * item.quantity;
@@ -40,9 +42,13 @@ export async function GET(request: Request) {
     const settings = await getShippingSettings(ownerId);
     const body: ShippingQuotesResponse = { ok: true, apiVersion: "v1", country: parsed.data.country,
       currency: "USD", subtotalCents, weightGrams, configured: settings.configured, revision: settings.revision,
-      quotes: shippingMethods.map((method) => ({ ...quoteShippingFromSettings(settings, {
+      quotes: shippingMethods.map((method) => destinationSupported ? ({ ...quoteShippingFromSettings(settings, {
         country: parsed.data.country, method, subtotalCents, weightGrams,
-      }), ruleId: null, carrierCode: null })),
+      }), ruleId: null, carrierCode: null }) : ({
+        available: false, country: parsed.data.country, method, revision: settings.revision,
+        shippingCents: null, minDays: null, maxDays: null, ruleId: null, carrierCode: null,
+        reason: "item_destination_unsupported",
+      })),
     };
     return json(body);
   } catch (error) { return errorResponse(error); }

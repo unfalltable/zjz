@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 import { test } from "node:test";
 import {
-  CHECKOUT_RETRY_STORAGE_KEY, clearCheckoutRetry, fetchLiveCatalog, parseCatalogResponse,
+  CHECKOUT_RETRY_STORAGE_KEY, checkoutAttemptForRecovery, clearCheckoutRetry, fetchLiveCatalog, finishCheckoutAttempt, parseCatalogResponse,
   parseShoppingBag, productQuantityLimit, readBrowserValue, reconcileShoppingBag, isSafeProductImage,
   retryKeyFor, shoppingBagNeedsReview, writeBrowserValue, markCheckoutAttempted, wasCheckoutAttempted,
   selectProductVariant, flattenCatalogProducts, canAddShoppingBagLine,
@@ -101,6 +101,25 @@ test("checkout retries reuse a key only for identical inputs and never persist c
   const changed = await retryKeyFor(input);
   clearCheckoutRetry();
   assert.notEqual(await retryKeyFor(input), changed, "a new request after success must not reuse a completed order key");
+});
+
+test("checkout recovery restores pending and completed metadata without reusing a completed key", async () => {
+  const { localStorage } = browser();
+  clearCheckoutRetry();
+  const input = { email: "buyer@example.com", items: [{ id: "test-item", quantity: 1 }] };
+  const key = await retryKeyFor(input);
+  assert.equal(checkoutAttemptForRecovery(true), null);
+  const bagSignature = '[["test-item",1]]';
+  markCheckoutAttempted(key, bagSignature);
+  const pending = localStorage.getItem(CHECKOUT_RETRY_STORAGE_KEY);
+  clearCheckoutRetry();
+  localStorage.setItem(CHECKOUT_RETRY_STORAGE_KEY, pending);
+  assert.equal(checkoutAttemptForRecovery(true)?.bagSignature, bagSignature);
+  assert.deepEqual(finishCheckoutAttempt(key, true), { saved: true, alreadyCompleted: false });
+  assert.deepEqual(finishCheckoutAttempt(key, true), { saved: true, alreadyCompleted: true });
+  assert.equal(checkoutAttemptForRecovery(true), null);
+  assert.equal(checkoutAttemptForRecovery(false)?.key, key);
+  assert.notEqual(await retryKeyFor(input), key);
 });
 
 test("network catalogue failure does not return presentation fixtures", async () => {

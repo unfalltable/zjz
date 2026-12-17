@@ -18,6 +18,7 @@ export type StoreProduct = {
   compareAtCents?: number | null;
   inventoryReserved?: false;
   shippingWeightGrams?: number;
+  shippingDestinations?: DestinationCode[];
   images?: string[];
   listingId?: string;
   variantAttributes?: Record<string, string>;

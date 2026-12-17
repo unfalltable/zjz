@@ -204,14 +204,29 @@ export async function getLabelPdf(ownerId: string, id: string): Promise<Uint8Arr
 }
 
 type TrackingRow = { id: string; shipmentId: string; orderId: string; trackingNumber: string; trackingCarrier: string; providerStatus: string | null; providerStatusDate: string | null; attempts: number; leaseToken: string | null };
-async function populateTrackingJobs(ownerId: string) {
-  const config = getLogisticsConfiguration(); const db = getD1();
-  const parcels = await db.prepare(`SELECT s.id,s.carrier_code AS carrierCode,s.tracking_number AS trackingNumber,d.tracking_carrier AS trackingCarrier FROM shipments s LEFT JOIN logistics_label_drafts d ON d.shipment_id=s.id AND d.owner_id=s.owner_id AND d.test=0 WHERE s.owner_id=? AND s.status!='delivered' ORDER BY s.created_at LIMIT 1000`).bind(ownerId).all<{ id: string; carrierCode: string; trackingNumber: string; trackingCarrier: string | null }>();
-  for (const parcel of parcels.results) {
-    const carrier = parcel.trackingCarrier ?? config.carrierMap[parcel.carrierCode]; if (!carrier) continue;
-    // A corrected manual tracking number replaces the old polling identity and invalidates any old lease.
-    await db.prepare(`INSERT INTO logistics_tracking_jobs(id,owner_id,shipment_id,tracking_number,tracking_carrier,next_attempt_at,updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(owner_id,shipment_id) DO UPDATE SET tracking_number=excluded.tracking_number,tracking_carrier=excluded.tracking_carrier,provider_status=NULL,provider_status_date=NULL,last_checked_at=NULL,next_attempt_at=excluded.next_attempt_at,attempts=0,error_code=NULL,lease_token=NULL,lease_expires_at=NULL,updated_at=excluded.updated_at WHERE logistics_tracking_jobs.tracking_number!=excluded.tracking_number OR logistics_tracking_jobs.tracking_carrier!=excluded.tracking_carrier`).bind(crypto.randomUUID(), ownerId, parcel.id, parcel.trackingNumber, carrier, nowIso(), nowIso()).run();
-  }
+const trackingCarrierSql = "COALESCE(d.tracking_carrier, m.value)";
+const trackingCarrierJoins = `LEFT JOIN logistics_label_drafts d ON d.shipment_id=s.id AND d.owner_id=s.owner_id AND d.test=0 AND d.tracking_number=s.tracking_number
+  LEFT JOIN json_each(?) m ON m.key=s.carrier_code`;
+
+async function populateTrackingJobs(ownerId: string, carrierMapJson: string) {
+  const db = getD1();
+  const parcels = await db.prepare(`SELECT s.id,s.tracking_number AS trackingNumber,${trackingCarrierSql} AS trackingCarrier
+    FROM shipments s ${trackingCarrierJoins}
+    LEFT JOIN logistics_tracking_jobs j ON j.owner_id=s.owner_id AND j.shipment_id=s.id
+    WHERE s.owner_id=? AND s.status!='delivered' AND ${trackingCarrierSql} IS NOT NULL
+      AND (j.id IS NULL OR j.tracking_number!=s.tracking_number OR j.tracking_carrier!=${trackingCarrierSql})
+    ORDER BY s.created_at,s.id LIMIT 25`).bind(carrierMapJson, ownerId).all<{ id: string; trackingNumber: string; trackingCarrier: string }>();
+  if (!parcels.results.length) return;
+  const now = nowIso();
+  await db.batch(parcels.results.map((parcel) => db.prepare(`INSERT INTO logistics_tracking_jobs
+    (id,owner_id,shipment_id,tracking_number,tracking_carrier,next_attempt_at,updated_at)
+    SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM shipments WHERE owner_id=? AND id=? AND tracking_number=? AND status!='delivered')
+    ON CONFLICT(owner_id,shipment_id) DO UPDATE SET tracking_number=excluded.tracking_number,tracking_carrier=excluded.tracking_carrier,
+      provider_status=NULL,provider_status_date=NULL,last_checked_at=NULL,next_attempt_at=excluded.next_attempt_at,attempts=0,
+      error_code=NULL,lease_token=NULL,lease_expires_at=NULL,updated_at=excluded.updated_at
+    WHERE logistics_tracking_jobs.tracking_number!=excluded.tracking_number OR logistics_tracking_jobs.tracking_carrier!=excluded.tracking_carrier`)
+    .bind(crypto.randomUUID(), ownerId, parcel.id, parcel.trackingNumber, parcel.trackingCarrier, now, now,
+      ownerId, parcel.id, parcel.trackingNumber)));
 }
 async function applyAutomaticStatus(ownerId: string, job: TrackingRow, status: string, date: string | null, token: string) {
   const db = getD1(); const now = nowIso(); const target = status === "DELIVERED" ? "delivered" : status === "TRANSIT" ? "transit" : null;
@@ -221,23 +236,36 @@ async function applyAutomaticStatus(ownerId: string, job: TrackingRow, status: s
   try {
     await db.batch([
       db.prepare(`INSERT INTO admin_operation_guards(id,allowed) SELECT ?,CASE WHEN EXISTS(SELECT 1 FROM logistics_tracking_jobs WHERE owner_id=? AND id=? AND lease_token=? AND tracking_number=?) AND EXISTS(SELECT 1 FROM shipments WHERE owner_id=? AND id=? AND version=? AND tracking_number=?) AND EXISTS(SELECT 1 FROM orders WHERE owner_id=? AND id=? AND version=? AND payment_status='paid' AND review_status='confirmed') THEN 1 ELSE 0 END`).bind(gate, ownerId, job.id, token, job.trackingNumber, ownerId, job.shipmentId, parcel.version, job.trackingNumber, ownerId, job.orderId, parcel.orderVersion),
-      db.prepare(`UPDATE shipments SET status=?,note=?,version=version+1,updated_at=? WHERE owner_id=? AND id=? AND version=?`).bind(target, `Shippo verified tracking: ${status}${date ? ` at ${date}` : ""}`, now, ownerId, job.shipmentId, parcel.version),
+      db.prepare(`UPDATE shipments SET status=?,version=version+1,updated_at=? WHERE owner_id=? AND id=? AND version=?`).bind(target, now, ownerId, job.shipmentId, parcel.version),
       db.prepare(`UPDATE orders SET status=CASE WHEN NOT EXISTS(SELECT 1 FROM order_reservations WHERE owner_id=? AND order_id=? AND remaining>0) AND NOT EXISTS(SELECT 1 FROM shipments WHERE owner_id=? AND order_id=? AND status!='delivered') THEN 'delivered' WHEN NOT EXISTS(SELECT 1 FROM order_reservations WHERE owner_id=? AND order_id=? AND remaining>0) AND NOT EXISTS(SELECT 1 FROM shipments WHERE owner_id=? AND order_id=? AND status='shipped') THEN 'transit' ELSE 'handoff' END,
         progress=CASE WHEN NOT EXISTS(SELECT 1 FROM order_reservations WHERE owner_id=? AND order_id=? AND remaining>0) AND NOT EXISTS(SELECT 1 FROM shipments WHERE owner_id=? AND order_id=? AND status!='delivered') THEN 100 WHEN NOT EXISTS(SELECT 1 FROM order_reservations WHERE owner_id=? AND order_id=? AND remaining>0) AND NOT EXISTS(SELECT 1 FROM shipments WHERE owner_id=? AND order_id=? AND status='shipped') THEN 84 ELSE 64 END,version=version+1,updated_at=? WHERE owner_id=? AND id=? AND version=?`).bind(ownerId, job.orderId, ownerId, job.orderId, ownerId, job.orderId, ownerId, job.orderId, ownerId, job.orderId, ownerId, job.orderId, ownerId, job.orderId, ownerId, job.orderId, now, ownerId, job.orderId, parcel.orderVersion),
       db.prepare(`INSERT INTO admin_order_audit(id,owner_id,order_id,action,note,details_json,actor_id,created_at) VALUES(?,?,?,?,?,?,?,?)`).bind(crypto.randomUUID(), ownerId, job.orderId, "shipment_tracking_automatic", null, JSON.stringify({ shipmentId: job.shipmentId, from: parcel.status, to: target, provider: "shippo", statusDate: date, stockDeducted: false }), "logistics-worker", now),
       db.prepare(`DELETE FROM admin_operation_guards WHERE id=?`).bind(gate),
     ]);
-  } catch (error) { if (!(error instanceof Error && /constraint|CHECK|UNIQUE/i.test(error.message))) throw error; }
+  } catch (error) {
+    if (!(error instanceof Error && /constraint|CHECK|UNIQUE/i.test(error.message))) throw error;
+    throw new LogisticsProviderError("tracking_state_changed");
+  }
 }
-export async function pollLogistics(ownerId: string, options: { limit?: number } = {}) {
+export async function pollLogistics(ownerId: string, options: { limit?: number; trackingOnly?: boolean } = {}) {
   ownerValid(ownerId); requireWritable(); const config = getLogisticsConfiguration(); if (!config.tokenConfigured) return { ok: false, code: "configuration_missing", processed: 0 };
   if (!config.pollingEnabled) return { ok: false, code: "polling_disabled", processed: 0 };
   const limit = options.limit ?? 2; if (!Number.isSafeInteger(limit) || limit < 1 || limit > 3) return { ok: false, code: "invalid_input", processed: 0 };
   const db = getD1(); let processed = 0; let failed = 0;
-  const drafts = await db.prepare(`SELECT ${draftColumns} FROM logistics_label_drafts d JOIN orders o ON o.id=d.order_id AND o.owner_id=d.owner_id WHERE d.owner_id=? AND d.status IN ('quoting','purchasing','pending','unknown') AND (d.next_attempt_at IS NULL OR d.next_attempt_at<=?) AND (d.lease_expires_at IS NULL OR d.lease_expires_at<=?) ORDER BY d.created_at LIMIT ?`).bind(ownerId, nowIso(), nowIso(), limit).all<DraftRow>();
-  for (const draft of drafts.results) { const result = await refreshLabel(ownerId, draft.id, draft.version); processed++; if (!result.ok || result.draft?.status === "unknown" || result.draft?.status === "error") failed++; }
-  await populateTrackingJobs(ownerId);
-  const jobs = await db.prepare(`SELECT j.id,j.shipment_id AS shipmentId,s.order_id AS orderId,j.tracking_number AS trackingNumber,j.tracking_carrier AS trackingCarrier,j.provider_status AS providerStatus,j.provider_status_date AS providerStatusDate,j.attempts,j.lease_token AS leaseToken FROM logistics_tracking_jobs j JOIN shipments s ON s.id=j.shipment_id AND s.owner_id=j.owner_id WHERE j.owner_id=? AND s.status!='delivered' AND j.next_attempt_at<=? AND (j.lease_expires_at IS NULL OR j.lease_expires_at<=?) ORDER BY j.next_attempt_at,j.id LIMIT ?`).bind(ownerId, nowIso(), nowIso(), Math.max(0, limit - processed)).all<TrackingRow>();
+  if (!options.trackingOnly) {
+    const drafts = await db.prepare(`SELECT ${draftColumns} FROM logistics_label_drafts d JOIN orders o ON o.id=d.order_id AND o.owner_id=d.owner_id WHERE d.owner_id=? AND d.status IN ('quoting','purchasing','pending','unknown') AND (d.next_attempt_at IS NULL OR d.next_attempt_at<=?) AND (d.lease_expires_at IS NULL OR d.lease_expires_at<=?) ORDER BY d.created_at LIMIT ?`).bind(ownerId, nowIso(), nowIso(), limit).all<DraftRow>();
+    for (const draft of drafts.results) { const result = await refreshLabel(ownerId, draft.id, draft.version); processed++; if (!result.ok || result.draft?.status === "unknown" || result.draft?.status === "error") failed++; }
+  }
+  const carrierMapJson = JSON.stringify(config.carrierMap);
+  await populateTrackingJobs(ownerId, carrierMapJson);
+  const jobs = await db.prepare(`SELECT j.id,j.shipment_id AS shipmentId,s.order_id AS orderId,j.tracking_number AS trackingNumber,
+    j.tracking_carrier AS trackingCarrier,j.provider_status AS providerStatus,j.provider_status_date AS providerStatusDate,
+    j.attempts,j.lease_token AS leaseToken
+    FROM logistics_tracking_jobs j JOIN shipments s ON s.id=j.shipment_id AND s.owner_id=j.owner_id
+    ${trackingCarrierJoins}
+    WHERE j.owner_id=? AND s.status!='delivered' AND s.tracking_number=j.tracking_number AND j.tracking_carrier=${trackingCarrierSql}
+      AND j.next_attempt_at<=? AND (j.lease_expires_at IS NULL OR j.lease_expires_at<=?)
+    ORDER BY j.next_attempt_at,j.id LIMIT ?`).bind(carrierMapJson, ownerId, nowIso(), nowIso(), Math.max(0, limit - processed)).all<TrackingRow>();
   for (const job of jobs.results) {
     const token = crypto.randomUUID(); const lease = await db.prepare(`UPDATE logistics_tracking_jobs SET lease_token=?,lease_expires_at=? WHERE owner_id=? AND id=? AND tracking_number=? AND next_attempt_at<=? AND (lease_expires_at IS NULL OR lease_expires_at<=?)`).bind(token, future(60_000), ownerId, job.id, job.trackingNumber, nowIso(), nowIso()).run(); if (!(lease.meta.changes ?? 0)) continue;
     try {

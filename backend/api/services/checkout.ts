@@ -4,6 +4,7 @@ import { getStorefrontProduct } from "@backend/db/catalog";
 import { checkoutSchema, checkoutRequestFingerprint, IdempotencyConflictError } from "@backend/domain/commerce";
 import { quoteShipping } from "@backend/db/shipping";
 import { destinations } from "@shared/catalog";
+import { shipsToCountry } from "@shared/shipping";
 import type { FulfillmentMode } from "@shared/ops-types";
 import type { PaymentStatus } from "@backend/payments";
 import { variantLabel } from "@shared/variants";
@@ -39,6 +40,9 @@ export async function createPendingOrder(input: unknown): Promise<CreateOrderRes
       const product = await getStorefrontProduct(ownerId, requested.id);
       if (!product || requested.quantity > product.inventory || !Number.isSafeInteger(product.priceCents)) {
         return await rejectMutableState(422, "item_unavailable", "One item is no longer available in the requested quantity.");
+      }
+      if (!shipsToCountry(product.shippingDestinations, parsed.data.destination)) {
+        return await rejectMutableState(422, "shipping_unavailable", "An item cannot be shipped to this destination.");
       }
       lineItems.push({ sku: product.sku, name: [product.name, variantLabel(product.variantAttributes)].filter(Boolean).join(" — "), quantity: requested.quantity,
         priceCents: product.priceCents!, fulfillmentMode: product.fulfillmentMode });

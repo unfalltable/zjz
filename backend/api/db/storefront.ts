@@ -175,6 +175,12 @@ export async function trackStorefrontOrder(
   return row ? toReceipt(row) : null;
 }
 
+export async function findCheckoutReceipt(ownerId: string, idempotencyKey: string, email: string) {
+  return getD1().prepare(`SELECT order_number AS orderNumber, amount_cents AS totalCents
+    FROM orders WHERE owner_id=? AND idempotency_key=? AND lower(customer_email)=? AND source='storefront'
+    LIMIT 1`).bind(ownerId, idempotencyKey, email).first<{ orderNumber: string; totalCents: number }>();
+}
+
 export async function findStorefrontOrderByIdempotency(ownerId: string, idempotencyKey: string, requestFingerprint: string) {
   const row = await findByIdempotency(ownerId, idempotencyKey);
   if (!row) return null;

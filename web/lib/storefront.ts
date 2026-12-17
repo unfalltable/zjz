@@ -8,7 +8,37 @@ export const LOCALE_STORAGE_KEY = "miova_locale_v1";
 export const CHECKOUT_RETRY_STORAGE_KEY = "miova_checkout_retry_v1";
 export const MAX_LINE_QUANTITY = 10;
 export type ShoppingBag = Record<string, number>;
-let inMemoryRetry: { fingerprint: string; key: string; attempted?: boolean } | null = null;
+type CheckoutAttempt = {
+  fingerprint: string;
+  key: string;
+  attempted?: boolean;
+  completed?: boolean;
+  bagSignature?: string;
+};
+let inMemoryRetry: CheckoutAttempt | null = null;
+
+function storedCheckoutAttempt(): CheckoutAttempt | null {
+  try {
+    const raw = readBrowserValue(CHECKOUT_RETRY_STORAGE_KEY);
+    const saved: Partial<CheckoutAttempt> | null = raw ? JSON.parse(raw) : null;
+    if (typeof saved?.key !== "string" || !/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(saved.key)
+      || typeof saved.fingerprint !== "string" || !/^[\da-f]{64}$/i.test(saved.fingerprint)) return null;
+    return {
+      key: saved.key, fingerprint: saved.fingerprint,
+      attempted: saved.attempted === true, completed: saved.completed === true,
+      ...(typeof saved.bagSignature === "string" ? { bagSignature: saved.bagSignature } : {}),
+    };
+  } catch { return null; }
+}
+
+export function checkoutAttemptForRecovery(hasItems: boolean): CheckoutAttempt | null {
+  const attempt = inMemoryRetry ?? storedCheckoutAttempt();
+  return attempt?.attempted && (!attempt.completed || !hasItems) ? attempt : null;
+}
+
+export function shoppingBagSignature(bag: ShoppingBag): string {
+  return JSON.stringify(Object.entries(bag).sort(([a], [b]) => a.localeCompare(b)));
+}
 
 export function readBrowserValue(key: string): string | null {
   if (typeof window === "undefined") return null;
@@ -236,19 +266,11 @@ export async function retryKeyFor(input: unknown): Promise<string> {
   const serialized = new TextEncoder().encode(JSON.stringify(input));
   const digest = await window.crypto.subtle.digest("SHA-256", serialized);
   const fingerprint = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
-  if (inMemoryRetry?.fingerprint === fingerprint) return inMemoryRetry.key;
-  const raw = readBrowserValue(CHECKOUT_RETRY_STORAGE_KEY);
-  try {
-    const saved: unknown = raw ? JSON.parse(raw) : null;
-    if (saved && typeof saved === "object") {
-      const previous = saved as { fingerprint?: unknown; key?: unknown; attempted?: unknown };
-      if (previous.fingerprint === fingerprint && typeof previous.key === "string" &&
-          /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(previous.key)) {
-        inMemoryRetry = { fingerprint, key: previous.key, attempted: previous.attempted === true };
-        return previous.key;
-      }
-    }
-  } catch { /* Replace corrupted retry metadata. */ }
+  const previous = inMemoryRetry ?? storedCheckoutAttempt();
+  if (!previous?.completed && previous?.fingerprint === fingerprint) {
+    inMemoryRetry = previous;
+    return previous.key;
+  }
   const key = window.crypto.randomUUID();
   inMemoryRetry = { fingerprint, key };
   writeBrowserValue(CHECKOUT_RETRY_STORAGE_KEY, JSON.stringify({ fingerprint, key }));
@@ -260,10 +282,21 @@ export function clearCheckoutRetry(): void {
   writeBrowserValue(CHECKOUT_RETRY_STORAGE_KEY, null);
 }
 
-export function markCheckoutAttempted(key: string): void {
+export function markCheckoutAttempted(key: string, bagSignature?: string): void {
   if (inMemoryRetry?.key !== key) return;
-  inMemoryRetry = { ...inMemoryRetry, attempted: true };
+  inMemoryRetry = { ...inMemoryRetry, attempted: true, bagSignature };
   writeBrowserValue(CHECKOUT_RETRY_STORAGE_KEY, JSON.stringify(inMemoryRetry));
+}
+
+export function finishCheckoutAttempt(key: string, completed: boolean) {
+  const stored = storedCheckoutAttempt();
+  const attempt = inMemoryRetry?.key === key ? inMemoryRetry : stored?.key === key ? stored : null;
+  if (!attempt) return { saved: false, alreadyCompleted: false };
+  const alreadyCompleted = attempt.completed === true || (stored?.key === key && stored.completed === true);
+  const settled = completed || alreadyCompleted;
+  inMemoryRetry = { ...attempt, attempted: settled, completed: settled };
+  const saved = (!stored || stored.key === key) && writeBrowserValue(CHECKOUT_RETRY_STORAGE_KEY, JSON.stringify(inMemoryRetry));
+  return { saved, alreadyCompleted };
 }
 
 export function wasCheckoutAttempted(key: string): boolean {

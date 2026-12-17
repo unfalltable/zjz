@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
+import { isSupplierProductUrl, shippingCountries } from "@shared/shipping";
 
 import { getChatGPTUser } from "@backend/auth";
 import { addProductStock, setOrderStatus } from "@backend/db/ops";
@@ -45,7 +46,10 @@ const productSchema = z.object({
   defaultFulfillment: z.enum(fulfillmentModes),
   expectedVersion: z.coerce.number().int().min(0).optional(),
   metadata: z.object({ color: z.enum(["blue", "ice", "coral"]), badge: localizedSchema, description: localizedSchema, detail: localizedSchema,
-    images: z.array(z.string().refine(isProductImage)).max(8).optional() }),
+    images: z.array(z.string().refine(isProductImage)).max(8).optional(),
+    shippingDestinations: z.array(z.enum(shippingCountries)).max(shippingCountries.length).optional(),
+    supplierProductUrl: z.union([z.literal("").transform(() => null), z.string().trim().max(2048).refine(isSupplierProductUrl)]).optional(),
+  }),
   shippingWeightGrams: z.coerce.number().int().min(1).max(1000000).default(500),
 }).refine((value) => value.compareAtCents === null || value.compareAtCents > value.priceCents);
 
@@ -158,9 +162,14 @@ export async function saveProductAction(_previousState: OpsActionState, formData
       description: Object.fromEntries(["en", "zh", "es"].map((locale) => [locale, formData.get(`description_${locale}`) ?? ""])),
       detail: Object.fromEntries(["en", "zh", "es"].map((locale) => [locale, formData.get(`detail_${locale}`) ?? ""])),
       images: formData.has("images") ? parseImages(formData.get("images")) : undefined,
+      shippingDestinations: formData.has("editShippingDestinations") ? formData.getAll("shippingDestinations") : undefined,
+      supplierProductUrl: formData.has("supplierProductUrl") ? formData.get("supplierProductUrl") : undefined,
     },
     shippingWeightGrams: formData.has("shippingWeightGrams") ? formData.get("shippingWeightGrams") : undefined,
   });
+  if (!parsed.success && parsed.error.issues.some((issue) => issue.path.includes("supplierProductUrl"))) {
+    return actionError("Enter a valid public HTTPS supplier product URL.");
+  }
   if (!parsed.success) return actionError("Check product fields: USD price above zero, compare-at above price, a unique lowercase URL ID, and an HTTPS or /products/ image.");
   const { sku, ...input } = parsed.data;
   try {

@@ -10,6 +10,8 @@ import {
   Warehouse,
 } from "lucide-react";
 import { toast } from "sonner";
+import { destinations } from "@shared/catalog";
+import { shippingCountries } from "@shared/shipping";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -331,6 +333,28 @@ function ProductForm({ product, editable, locale }: { product?: OpsProduct; edit
       <label>{zh ? "分类" : "Category"}<NativeSelect name="category" defaultValue={product?.category ?? "home"}><NativeSelectOption value="home">{zh ? "生活家居" : "Home & living"}</NativeSelectOption><NativeSelectOption value="tech">{zh ? "数码" : "Tech"}</NativeSelectOption><NativeSelectOption value="wear">{zh ? "服饰配件" : "Style & accessories"}</NativeSelectOption></NativeSelect></label>
       <ProductImages image={product?.image ?? ""} images={product?.metadata?.images ?? []} locale={locale} disabled={!editable || pending} onBusy={setUploading} />
       <label>{zh ? "单件物流重量（克，含包装）" : "Shipping weight per unit (grams, packed)"}<Input name="shippingWeightGrams" type="number" min={1} max={1000000} step={1} required defaultValue={(product as OpsProduct & { shippingWeightGrams?: number } | undefined)?.shippingWeightGrams ?? 500} /></label>
+      <fieldset>
+        <legend>{zh ? "可配送国家或地区" : "Eligible shipping destinations"}</legend>
+        <p>{zh ? "未勾选时使用全店配送规则，商品规格继承此设置。" : "Leave blank to use store shipping rules. Variants inherit this setting."}</p>
+        <input type="hidden" name="editShippingDestinations" value="1" />
+        {shippingCountries.map((country) => (
+          <label key={country}>
+            <input type="checkbox" name="shippingDestinations" value={country}
+              defaultChecked={product?.metadata?.shippingDestinations?.includes(country)} />
+            {destinations[country][zh ? "zh" : "en"]}
+          </label>
+        ))}
+      </fieldset>
+      <label>
+        {zh ? "供货平台原商品链接（仅后台可见）" : "Supplier product URL (admin only)"}
+        <Input name="supplierProductUrl" type="url" maxLength={2048}
+          defaultValue={product?.metadata?.supplierProductUrl ?? ""} placeholder="https://" />
+      </label>
+      {product?.metadata?.supplierProductUrl && (
+        <a href={product.metadata.supplierProductUrl} target="_blank" rel="noreferrer">
+          {zh ? "打开供货商品" : "Open supplier product"}
+        </a>
+      )}
       <input type="hidden" name="color" value={product?.metadata?.color ?? "blue"} />
       {(["en", "zh", "es"] as const).map((language) => <div className="ops-product-copy" key={language}>
         <input type="hidden" name={`badge_${language}`} value={product?.metadata?.badge[language] ?? ""} />

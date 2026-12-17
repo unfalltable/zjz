@@ -40,6 +40,28 @@ function stockItem(database, overrides = {}) {
     status: "active", stock: 10, reserved: 0, shipping_weight_grams: 1250, ...overrides });
 }
 
+test("product destinations restrict quotes and checkout without exposing supplier URLs", async () => isolated(async (database) => {
+  const catalog = await import("../backend/api/db/catalog.ts");
+  const supplierProductUrl = "https://www.amazon.com/dp/B000000000";
+  const copy = { en: "", zh: "", es: "" };
+  stockItem(database, { metadata_json: JSON.stringify({
+    color: "blue", badge: copy, description: copy, detail: copy,
+    shippingDestinations: ["CA"], supplierProductUrl,
+  }) });
+  const product = await catalog.getStorefrontProduct(owner, "shipping-item");
+  assert.deepEqual(product.shippingDestinations, ["CA"]);
+  assert.equal(JSON.stringify(product).includes(supplierProductUrl), false);
+
+  const items = encodeURIComponent(JSON.stringify([{ id: "shipping-item", quantity: 1 }]));
+  const us = await shippingHttp.GET(new Request(`https://shop.example.com/api/v1/shipping?country=US&items=${items}`));
+  assert.equal(us.status, 200);
+  assert.ok((await us.json()).quotes.every((quote) => !quote.available && quote.reason === "item_destination_unsupported"));
+  assert.equal((await checkout.createPendingOrder(checkoutInput())).code, "shipping_unavailable");
+
+  const ca = await shippingHttp.GET(new Request(`https://shop.example.com/api/v1/shipping?country=CA&items=${items}`));
+  assert.ok((await ca.json()).quotes.some((quote) => quote.available));
+}));
+
 test("shipping stays backward-compatible only until the merchant configures a real rule", async () => isolated(async () => {
   assert.equal((await shipping.getShippingSettings(owner)).configured, false);
   assert.equal((await shipping.quoteShipping(owner, quoteInput())).shippingCents, 890);

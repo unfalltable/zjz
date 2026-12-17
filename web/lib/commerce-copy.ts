@@ -32,11 +32,19 @@ const en = {
   orderNumber: "Request number", track: "Check this request", continueShopping: "Continue shopping", status: "Payment status: pending",
   inventory: "Current available quantity", remove: "Remove", routes: "Planned fulfillment routes", limit: "Maximum 10 per product",
   confirmPrevious: "Confirm the previous save", confirmPreviousBody: "An earlier save may have succeeded. Check its result using the original details before starting a different request.",
+  recoverCheckout: "Find my recent request", recoveryHint: "Enter the email used at checkout to find the saved request and its number.",
+  recoveryNotFound: "No saved request matched. Check the email or go back to retry with the same checkout details.",
+  recoveryError: "We could not check the previous request. Try again in a moment.",
+  recoveredReceiptTitle: "Your saved request was found.",
 } as const;
 
 type CopyKey = keyof typeof en;
 const translations: Record<Exclude<StoreLocale, "en">, Record<CopyKey, string>> = {
   zh: {
+    recoverCheckout: "找回最近的订单需求", recoveryHint: "输入下单时使用的邮箱，即可查询已保存的需求和订单号。",
+    recoveryNotFound: "未找到匹配的订单需求。请核对邮箱，或返回后使用原下单资料重试。",
+    recoveryError: "暂时无法查询上次的订单需求，请稍后重试。",
+    recoveredReceiptTitle: "已找回保存的订单需求。",
     preparing: "正在加载最新商品…", unavailable: "商品目录暂时无法加载。", retry: "重试", loading: "请稍候",
     backStore: "返回商城", language: "语言", draft: "未付款订单需求", details: "收货信息", shippingMethod: "配送估算", review: "确认需求", step: "步骤",
     heading1: "希望送到哪里？", heading2: "选择配送估算。", heading3: "核对并保存购物需求。",
@@ -62,6 +70,10 @@ const translations: Record<Exclude<StoreLocale, "en">, Record<CopyKey, string>> 
     confirmPrevious: "确认上次保存结果", confirmPreviousBody: "上次保存可能已成功，请先使用当时的信息确认结果，再开始其他需求。",
   },
   es: {
+    recoverCheckout: "Encontrar mi solicitud reciente", recoveryHint: "Escribe el correo que usaste al finalizar para encontrar la solicitud y su número.",
+    recoveryNotFound: "No encontramos una solicitud. Revisa el correo o vuelve a intentarlo con los mismos datos.",
+    recoveryError: "No se pudo consultar la solicitud anterior. Vuelve a intentarlo en breve.",
+    recoveredReceiptTitle: "Encontramos tu solicitud guardada.",
     preparing: "Cargando los productos actuales…", unavailable: "Los productos no están disponibles temporalmente.", retry: "Reintentar", loading: "Espera un momento",
     backStore: "Volver a la tienda", language: "Idioma", draft: "Solicitud sin pagar", details: "Datos de entrega", shippingMethod: "Estimación de envío", review: "Revisar solicitud", step: "Paso",
     heading1: "¿Dónde quieres recibirlo?", heading2: "Elige una estimación de envío.", heading3: "Revisa y guarda tu solicitud.",

@@ -196,7 +196,7 @@
   .admin-order-sheet, .admin-order-sheet * { visibility: visible; }
   .admin-order-sheet[data-slot=sheet-content] { position: absolute; inset: 0; width: 100%; height: auto; max-width: none; display: block; border: 0; box-shadow: none; color: black; background: white; }
   .admin-detail-body { overflow: visible; padding: 0 24px; }
-  .admin-order-sheet > button, .admin-print-button, .admin-detail-section:not(:first-of-type):not(.admin-packing-items), .admin-order-sheet [data-slot=sheet-description], .admin-detail-summary .admin-tags { display: none !important; }
+  .admin-order-sheet > button, .admin-print-button, .admin-supplier-link, .admin-detail-section:not(:first-of-type):not(.admin-packing-items), .admin-order-sheet [data-slot=sheet-description], .admin-detail-summary .admin-tags { display: none !important; }
   .admin-detail-header { padding: 16px 24px !important; }
   .admin-table-scroll { overflow: visible; }
   .admin-data-table { min-width: 0 !important; }

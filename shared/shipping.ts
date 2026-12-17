@@ -3,6 +3,22 @@ export const shippingCountries = ["US", "CA", "GB", "DE", "AU", "FR"] as const;
 export type ShippingMethod = (typeof shippingMethods)[number];
 export type ShippingCountry = (typeof shippingCountries)[number];
 
+export function shipsToCountry(destinations: readonly ShippingCountry[] | undefined, country: ShippingCountry): boolean {
+  return !destinations?.length || destinations.includes(country);
+}
+
+export function isSupplierProductUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return /^https:\/\//i.test(value) && !/[\s\\]/.test(value) && url.protocol === "https:"
+      && !url.username && !url.password && !url.port
+      && /^(?:[a-z0-9-]+\.)+[a-z]{2,63}$/i.test(url.hostname)
+      && !/\.(?:local|internal|localhost|invalid|test)$/i.test(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export type ShippingRule = {
   id: string;
   name: string;
@@ -42,7 +58,7 @@ export type ShippingQuote = {
   maxDays: number | null;
   ruleId: string | null;
   carrierCode: string | null;
-  reason: "country_not_served" | "route_disabled" | "carrier_disabled" | "no_rule" | null;
+  reason: "item_destination_unsupported" | "country_not_served" | "route_disabled" | "carrier_disabled" | "no_rule" | null;
 };
 export type ShippingQuotesResponse = {
   ok: true;

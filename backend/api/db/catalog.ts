@@ -6,6 +6,7 @@ import { readVariantAttributes, readVariantImages, variantLabel } from "@shared/
 import type { FulfillmentMode, OpsProduct } from "@shared/ops-types";
 import { availableInventory, commerceFulfillmentModes, isValidPriceCents } from "@backend/domain/commerce";
 import { CatalogQueryError, normalizeCatalogQuery, normalizeCatalogSearchText, type CatalogPage, type CatalogQuery, type NormalizedCatalogQuery } from "@shared/catalog-query";
+import { isSupplierProductUrl, shippingCountries } from "@shared/shipping";
 import { getD1 } from "./index";
 
 const categorySchema = z.enum(["home", "tech", "wear"]);
@@ -14,6 +15,8 @@ const localized = z.object({ en: z.string().max(5000), zh: z.string().max(5000),
 const metadataSchema = z.object({
   color: z.enum(["blue", "ice", "coral"]), badge: localized, description: localized, detail: localized,
   images: z.array(imageSchema).max(8).optional(),
+  shippingDestinations: z.array(z.enum(shippingCountries)).max(shippingCountries.length).transform((codes) => [...new Set(codes)]).optional(),
+  supplierProductUrl: z.string().trim().max(2048).refine(isSupplierProductUrl).nullable().optional(),
 });
 const editableProductSchema = z.object({
   priceCents: z.number().int().min(1).max(100_000_000),
@@ -319,9 +322,10 @@ export async function updateCatalogProduct(ownerId: string, sku: string, input: 
   }
   const now = new Date().toISOString();
   const db = getD1();
-  const nextMetadata = update.metadata ? { ...update.metadata,
-    ...(update.metadata.images === undefined && readMetadata(current.metadataJson)?.images
-      ? { images: readMetadata(current.metadataJson)!.images } : {}) } : null;
+  const nextMetadata = update.metadata ? {
+    ...readMetadata(current.metadataJson),
+    ...Object.fromEntries(Object.entries(update.metadata).filter(([, value]) => value !== undefined)),
+  } : null;
   try {
     const results = await db.batch([db.prepare(`UPDATE products SET price_cents = ?, compare_at_cents = ?, status = ?,
       default_fulfillment = ?, storefront_id = ?, name = ?, category = ?, image = ?, metadata_json = ?, version = version + 1, updated_at = ?, shipping_weight_grams = ?
@@ -354,6 +358,7 @@ function toStoreProduct(row: CatalogRow, listingId?: string, galleryImages: stri
     color: metadata?.color ?? "blue", inventory: availableInventory(row.stock, row.reserved),
     fulfillmentMode: row.defaultFulfillment, inventoryReserved: false,
     shippingWeightGrams: row.shippingWeightGrams,
+    ...(metadata?.shippingDestinations?.length ? { shippingDestinations: metadata.shippingDestinations } : {}),
     images: Array.from(new Set([row.image!, ...(galleryImages ?? metadata?.images ?? [])])).slice(0, 8),
     listingId: listingId ?? row.storefrontId, variantAttributes: readVariantAttributes(row.variantAttributesJson),
     badge: metadata?.badge ?? emptyText, description: metadata?.description ?? nameText, detail: metadata?.detail ?? nameText,

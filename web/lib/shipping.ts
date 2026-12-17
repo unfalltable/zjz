@@ -10,7 +10,7 @@ const quotesSchema = z.object({
     revision: z.string().regex(/^[a-f0-9]{64}$/), shippingCents: z.number().int().safe().min(0).nullable(),
     minDays: z.number().int().safe().min(0).nullable(), maxDays: z.number().int().safe().min(0).nullable(),
     ruleId: z.string().nullable(), carrierCode: z.string().nullable(),
-    reason: z.enum(["country_not_served", "route_disabled", "carrier_disabled", "no_rule"]).nullable() })).max(3),
+    reason: z.enum(["item_destination_unsupported", "country_not_served", "route_disabled", "carrier_disabled", "no_rule"]).nullable() })).max(3),
 });
 export async function fetchShippingQuotes(country: string, items: Array<{ id: string; quantity: number }>, signal?: AbortSignal): Promise<ShippingQuotesResponse> {
   const controller = new AbortController();

@@ -56,6 +56,8 @@ export type OpsProduct = {
 };
 
 export type OpsProductMetadata = {
+  shippingDestinations?: import("./shipping").ShippingCountry[];
+  supplierProductUrl?: string | null;
   images?: string[];
   color: "blue" | "ice" | "coral";
   badge: Record<"en" | "zh" | "es", string>;

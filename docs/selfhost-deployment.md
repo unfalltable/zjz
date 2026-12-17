@@ -37,10 +37,9 @@ MIOVA_SQLITE_PATH=/srv/miova/data/commerce.sqlite
 MIOVA_MEDIA_PATH=/srv/miova/data/media
 STORE_OWNER_ID=miova-selfhost
 STOREFRONT_URL=https://150.158.141.45
-PAYMENTS_ENABLED=false
 ```
 
-后台使用相同的数据库路径、`STORE_OWNER_ID`、HTTPS 商城地址和关闭支付的配置；另设 `APP_SURFACE=admin`、`PORT=3101`，以及 `MIOVA_ADMIN_USERNAME`、`MIOVA_ADMIN_PASSWORD_SHA256`、`MIOVA_ADMIN_EMAIL`。后台的随机独立密码由服务器本地生成，不复用 SSH 密码；Nginx 验证文件与 Node 保存的 SHA-256 摘要必须对应同一个密码。
+后台使用相同的数据库路径、`STORE_OWNER_ID` 和 HTTPS 商城地址；另设 `APP_SURFACE=admin`、`PORT=3101`，以及 `MIOVA_ADMIN_USERNAME`、`MIOVA_ADMIN_PASSWORD_SHA256`、`MIOVA_ADMIN_EMAIL`。后台的随机独立密码由服务器本地生成，不复用 SSH 密码；Nginx 验证文件与 Node 保存的 SHA-256 摘要必须对应同一个密码。
 
 图片存储目录须在启动前创建，Web 与后台配置同一个绝对路径。systemd 模板默认使用 `/srv/miova/data/media`，并通过已有的 `ReadWritePaths=/srv/miova/data` 允许持久化。首次部署由管理员在服务器执行：
 
@@ -52,7 +51,13 @@ sudo install -d -o miova -g miova -m 0750 /srv/miova/data/media
 
 Node 后台验证仅接受后台服务上的已验证 Basic 凭据，不接受公网传入的 `oai-authenticated-*` 身份头。公开 Web 从不将这些头或 Basic 凭据作为管理员身份。Nginx 公网代理再次清空身份头和 Authorization，且直接拒绝 `/ops` 与原 Sites 登录回调地址。
 
-支付保持关闭：可以展示商品并创建未支付草稿，但不能声称已付款、支付成功或可据此发货。初次迁移只建表，不自动导入示例订单/商品，也不执行用户管理模块的 MySQL SQL。原 Sites 数据未迁移前，新服务器数据库为空；不要把预览页中的内容误认为真实库存。
+正式收款默认关闭。部署后按[正式收款说明](payment-integration.md#stripe-正式收款)配置 Stripe，并在后台启用。初次迁移只建表，不自动导入示例订单/商品，也不执行用户管理模块的 MySQL SQL。原 Sites 数据未迁移前，新服务器数据库为空；不要把预览页中的内容误认为真实库存。
+
+## 自动同步运单
+
+在 `/etc/miova/admin.env` 设置 `SHIPPO_API_TOKEN` 和 `LOGISTICS_POLL_ENABLED=true` 后重启后台服务。默认承运商包含 USPS、UPS、FedEx 和 DHL Express。店铺承运商代码与 Shippo 不同时，在后台环境文件设置 `LOGISTICS_CARRIER_MAP`，例如 `{"postal":"usps"}`。
+
+后台启动后自动领取到期的运单任务，每轮最多检查三票，完成后等一分钟开始下一轮。同一运单成功查询后间隔两小时，失败按退避间隔重试。真实 Shippo 账号返回的在途和签收状态会同步到已付款且已确认订单，顾客可用订单号和下单邮箱查询。测试账号仅记录查询结果。维护锁存在时暂停任务。日志可通过 `journalctl -u miova-admin.service` 查看。
 
 ## 构建与发布顺序
 
