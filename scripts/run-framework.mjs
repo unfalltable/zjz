@@ -27,10 +27,49 @@ const child = spawn(process.execPath, [fileURLToPath(cli), command,
 });
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal));
 child.on("error", (error) => { console.error(error); process.exitCode = 1; });
-child.on("exit", (code) => {
+child.on("exit", async (code) => {
   if (code === 0 && command === "build" && runtime === "node") {
     const source = path.join(surfaceRoot, "dist");
     if (!existsSync(path.join(source, "server", "index.js"))) throw new Error("Missing Node build.");
+    if (surface === "admin") {
+      const { build } = await import("vite");
+      await build({
+        configFile: false,
+        logLevel: "warn",
+        resolve: { alias: {
+          "cloudflare:workers": path.join(repositoryRoot, "backend/api/runtime/selfhost/env.mjs"),
+          "@backend": path.join(repositoryRoot, "backend/api"),
+          "@shared": path.join(repositoryRoot, "shared"),
+        } },
+        build: {
+          ssr: path.join(repositoryRoot, "backend/api/runtime/selfhost/logistics-worker.ts"),
+          target: "node24",
+          outDir: path.join(source, "server", "logistics"),
+          emptyOutDir: true,
+          rollupOptions: { output: { entryFileNames: "worker.mjs" } },
+        },
+      });
+    }
+    if (surface === "web") {
+      const { build } = await import("vite");
+      await build({
+        configFile: false,
+        logLevel: "warn",
+        ssr: { noExternal: ["@waffo/waffo-node"] },
+        resolve: { alias: {
+          "cloudflare:workers": path.join(repositoryRoot, "backend/api/runtime/selfhost/env.mjs"),
+          "@backend": path.join(repositoryRoot, "backend/api"),
+          "@shared": path.join(repositoryRoot, "shared"),
+        } },
+        build: {
+          ssr: path.join(repositoryRoot, "backend/api/runtime/selfhost/payment-reconcile-worker.ts"),
+          target: "node24",
+          outDir: path.join(source, "server", "payments"),
+          emptyOutDir: true,
+          rollupOptions: { output: { entryFileNames: "worker.mjs" } },
+        },
+      });
+    }
     let hasNodeAuth = false;
     for (const filename of readdirSync(path.join(source, "server"), { recursive: true })) {
       if (typeof filename !== "string" || !filename.endsWith(".js")) continue;

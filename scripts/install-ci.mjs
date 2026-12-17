@@ -35,6 +35,15 @@ const installed = await runNpmInstall([
 if (installed.signal) process.kill(process.pid, installed.signal);
 if (installed.code !== 0 || installed.signal) process.exit(installed.code || 1);
 
+// Install locked backend/api dependencies (Waffo SDK + account service).
+const backendInstalled = await runNpmInstall([
+  process.execPath,
+  process.env.npm_execpath, "ci", "--prefix", path.join(projectRoot, "backend", "api"), "--workspaces=false",
+  "--prefer-offline", "--no-audit", "--no-fund",
+]);
+if (backendInstalled.signal) process.kill(process.pid, backendInstalled.signal);
+if (backendInstalled.code !== 0 || backendInstalled.signal) process.exit(backendInstalled.code || 1);
+
 try {
   accessSync(
     path.join(

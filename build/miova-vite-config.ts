@@ -18,6 +18,7 @@ export async function createMiovaConfig(surface: "web" | "admin"): Promise<UserC
   if (process.env.MIOVA_RUNTIME === "node") {
     return {
       publicDir: path.join(repositoryRoot, "web", "public"),
+      ssr: { noExternal: ["@waffo/waffo-node"] },
       resolve: { tsconfigPaths: false, alias: {
         "cloudflare:workers": path.join(repositoryRoot, "backend/api/runtime/selfhost/env.mjs"),
         "@backend/auth": path.join(repositoryRoot, "backend/api/runtime/selfhost/auth.ts"),

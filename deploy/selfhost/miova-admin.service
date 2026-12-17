@@ -16,6 +16,7 @@ Environment=APP_SURFACE=admin
 Environment=HOST=127.0.0.1
 Environment=PORT=3101
 EnvironmentFile=/etc/miova/admin.env
+EnvironmentFile=-/etc/miova/admin.auth
 ExecStart=/usr/bin/node /srv/miova/current/scripts/selfhost/start.mjs --surface admin
 Restart=on-failure
 RestartSec=5

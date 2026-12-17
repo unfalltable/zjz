@@ -1,5 +1,5 @@
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { existsSync } from "node:fs";
 import { getSelfhostD1, closeSelfhostD1 } from "../../backend/api/runtime/selfhost/db.mjs";
 import { migrateSelfhostDatabase } from "../../backend/api/runtime/selfhost/migrate.mjs";
@@ -26,24 +26,37 @@ if (surface === "admin" && (!process.env.MIOVA_ADMIN_USERNAME ||
 process.env.NODE_ENV = "production";
 process.env.APP_SURFACE = surface;
 process.env.MIOVA_RUNTIME = "node";
-process.env.PAYMENTS_ENABLED = "false";
 process.env.VINEXT_TRUSTED_HOSTS = surface === "web" ? publicUrl.host : "localhost:8081,127.0.0.1:8081";
 process.env.VINEXT_TRUST_PROXY = "1";
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const outDir = path.join(root, surface === "admin" ? "backend/backend_web" : "web", "dist-node");
 if (!existsSync(path.join(outDir, "server/index.js"))) throw new Error("Run npm run build:selfhost first.");
 const migration = migrateSelfhostDatabase(getSelfhostD1());
-console.info(`Self-host ${surface}: migrations checked (${migration.applied.length} applied). Payments disabled.`);
+console.info(`Self-host ${surface}: migrations checked (${migration.applied.length} applied).`);
 // Read proxy env before importing Vinext; its trust settings are module constants.
+const logistics = surface === "admin" && process.env.LOGISTICS_POLL_ENABLED === "true"
+  ? await import(pathToFileURL(path.join(outDir, "server/logistics/worker.mjs")).href)
+  : null;
+const paymentWorkerPath = path.join(outDir, "server/payments/worker.mjs");
+const payments = surface === "web" && existsSync(paymentWorkerPath)
+  ? await import(pathToFileURL(paymentWorkerPath).href)
+  : null;
 const { startProdServer } = await import("vinext/server/prod-server");
 const { server } = await startProdServer({ outDir, host: "127.0.0.1", port });
 server.requestTimeout = 30_000;
 server.headersTimeout = 15_000;
+const stopLogistics = logistics?.startLogisticsWorker(process.env.STORE_OWNER_ID.trim());
+const stopPayments = payments?.startPaymentReconcileWorker(process.env.STORE_OWNER_ID.trim());
 let closing = false;
 for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, () => {
   if (closing) return;
   closing = true;
   const timeout = setTimeout(() => { closeSelfhostD1(); process.exit(1); }, 15_000).unref();
-  server.close(() => { clearTimeout(timeout); closeSelfhostD1(); process.exit(0); });
+  const serverClosed = new Promise((resolve) => server.close(resolve));
   server.closeIdleConnections();
+  void Promise.all([serverClosed, stopLogistics?.(), stopPayments?.()]).then(() => {
+    clearTimeout(timeout);
+    closeSelfhostD1();
+    process.exit(0);
+  });
 });

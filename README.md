@@ -1,6 +1,6 @@
 # MIOVA 妙物
 
-面向海外消费者的跨境购物项目。按已确认的方案：Web 商城保留 React / Vinext，App 使用 Flutter，服务端代码与管理页面统一放在 `backend/`，共用商品与订单逻辑。支付暂缓，不收款、不假装支付成功。
+面向海外消费者的跨境购物项目。按已确认的方案：Web 商城保留 React / Vinext，App 使用 Flutter，服务端代码与管理页面统一放在 `backend/`，共用商品与订单逻辑。Web 商城已支持按后台开关和正式凭据启用 **Waffo** 与 **Stripe** 正式收款（默认关闭，缺凭据或关闭开关时不扣款、不假装支付成功），并提供 Stripe / PayPal / Airwallex 沙盒测试与 Resend 验证码邮件；详见 [支付接入说明](docs/payment-integration.md) 与 [新服务器操作说明](docs/waffo-resend-operations.md)。
 
 ## 账号模块替换整合（2026-10-27）
 
@@ -107,13 +107,13 @@ Web 丢失下单响应时，进入独立恢复页面，先确认上一次保存�
 
 ## 支付和正式上线边界
 
-支付始终关闭。保存订单是 `pending` / `payment_pending`，不会扣款，不会允许后台推进未付款订单发货。资质齐备后需单独实现支付供应商、验签回调和对账，不能靠改一个开关上线。
+正式收款默认关闭，需同时具备服务端正式凭据、HTTPS `STOREFRONT_URL` 及后台 `/ops?view=payments` 的显式开关才向 Web 商城开放（支持 Waffo 托管收银台与 Stripe 托管 Checkout）。未付款订单保持 `pending` / `payment_pending`，不会允许后台推进发货；顾客打开正式付款页时预占库存，回调验签并反向查单核实币种与金额后才记为 `paid`；`miova-web` 定时巡检过期未终态会话并向支付商核对释库，管理后台订单详情页亦支持单笔手动对账。退款仍通过支付商人工处理，售后仅登记 `refund_pending`。Flutter App 尚未接入在线支付与正式会员登录。
 
-本次完成商务基础加固，不代表已达到完整商用验收或亚马逊级规模。下一阶段应依次落实商品批量运营、库存预留与支付后确认、采购/供应商/货代任务和物流回传、售后退款、反滥用与分布式限流、备份/监控/压测与原生端发布。用户管理和认证由其他开发工作负责，除明确要求的代码同步外不扩展；真实收款继续暂缓。税费尚未估算，配送价格是当前配置规则，并非实时承运商报价。
+本次商务能力持续演进，但不代表已达到完整商用验收或大规模高并发验收。下一阶段仍需落实自动退款回调、商品批量运营、会员与订单归属关联、下单/发货通知邮件、税费估算、反滥用与分布式限流、异地加密备份/监控/压测及原生 App 签名上架。
 
-独立用户服务运行方式与环境变量见 `backend/api/README.md`；不会自动装入商城 Worker 或公开部署。隔离用户测试不等于 MySQL/Redis/OAuth 联调成功。历史暴露的 OAuth 凭证需由所有者撤销并轮换；邮件/短信发送、OAuth state/nonce 与账号并发唯一性等仍需负责该模块的开发者完成正式验收。
+独立用户服务运行方式与环境变量见 `backend/api/README.md`；支持 SMTP 与 Resend（`ACCOUNT_EMAIL_PROVIDER=resend`）发送会员验证码，详见 [新服务器操作说明](docs/waffo-resend-operations.md)。不会自动装入商城 Worker 或公开部署。隔离用户测试不等于 MySQL/Redis/OAuth 联调成功。
 
-数据库访问代码与 Drizzle 表结构定义位于 `backend/api/db/`。商务迁移按 `backend/sql/meta/_journal.json` 执行版本化 SQL，商务迁移已登记至 `0006_logistics_integrations.sql`，本次发布新增 `0005_product_variants.sql` 与 `0006_logistics_integrations.sql` 及对应元数据，不改历史迁移。新迁移只追加字段、表、索引，不回填价格、库存或历史订单；历史商品要通过后台主动补齐资料才能进入商城。迁移未应用到生产或现有本地库，部署前应备份并在预发布验收后仅应用未执行项。
+数据库访问代码与 Drizzle 表结构定义位于 `backend/api/db/`。商务迁移按 `backend/sql/meta/_journal.json` 执行版本化 SQL，目前已登记至 `0008_stripe_live_checkout.sql`（含 `0007_payment_configuration.sql` 支付配置/沙盒表与 `0008_stripe_live_checkout.sql` 正式收银台会话表），不改历史迁移。部署前应先备份数据库并在预发布验收后仅应用未执行项。
 
 `backend/sql/数据库SQL.sql` 是其他开发者新增的用户模块 SQL，不属于 D1/Drizzle 商务迁移，不要把目录所有 `.sql` 混合执行。构建只打包 SQLite journal 明确引用的 SQL 与元数据，排除 MySQL 用户 SQL 和未登记文件。历史订单表的 `payment_status` 物理默认值仍保留，避免贸然重建历史表；本轮所有新订单 INSERT 均显式写入 `pending`。历史缺少请求摘要的旧幂等键不猜测内容匹配，返回 409 要求新的下单尝试。
 
