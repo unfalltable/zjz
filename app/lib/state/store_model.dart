@@ -21,7 +21,19 @@ class StoreModel extends ChangeNotifier {
   Future<void> _writes = Future.value();
   bool _disposed = false;
   int _catalogRequest = 0;
-  String? _checkoutKey, _checkoutHash;
+  String? _checkoutKey, _checkoutHash, _checkoutBagSignature;
+  bool _checkoutMayHaveOrder = false, _checkoutCompleted = false;
+
+  String? checkoutRecoveryKey({bool includeCompleted = false}) =>
+      _checkoutMayHaveOrder &&
+          (!_checkoutCompleted || includeCompleted || bag.isEmpty)
+      ? _checkoutKey
+      : null;
+
+  String get _bagSignature {
+    final ids = bag.keys.toList()..sort();
+    return jsonEncode([for (final id in ids) [id, bag[id]]]);
+  }
 
   Future<void> initialize() async {
     try {
@@ -34,6 +46,10 @@ class StoreModel extends ChangeNotifier {
         destination = value['destination'] as String? ?? 'US';
         _checkoutKey = value['checkoutKey'] as String?;
         _checkoutHash = value['checkoutHash'] as String?;
+        _checkoutBagSignature = value['checkoutBagSignature'] as String?;
+        _checkoutMayHaveOrder =
+            value['checkoutMayHaveOrder'] as bool? ?? _checkoutKey != null;
+        _checkoutCompleted = value['checkoutCompleted'] == true;
         final lines = value['bag'] as Map<String, dynamic>? ?? {};
         for (final entry in lines.entries) {
           if (entry.value is int && entry.value > 0 && entry.value <= 10) {
@@ -131,10 +147,11 @@ class StoreModel extends ChangeNotifier {
     }
   }
 
-  void clearBag() {
-    bag.clear();
-    _checkoutKey = null;
-    _checkoutHash = null;
+  void finishCheckoutAttempt(String key, {required bool completed}) {
+    if (_checkoutKey != key) return;
+    if (completed && !_checkoutCompleted && _checkoutBagSignature == _bagSignature) bag.clear();
+    _checkoutMayHaveOrder = completed;
+    _checkoutCompleted = completed;
     _changed();
   }
 
@@ -146,14 +163,20 @@ class StoreModel extends ChangeNotifier {
     if (_checkoutKey != null && _checkoutHash == legacyFingerprint) {
       _checkoutHash = fingerprint;
     }
-    if (_checkoutHash != fingerprint || _checkoutKey == null) {
+    if (_checkoutCompleted || _checkoutHash != fingerprint || _checkoutKey == null) {
       _checkoutHash = fingerprint;
       _checkoutKey = newIdempotencyKey();
     }
-    // Persist only an opaque key/hash, never the customer's address or contact fields.
-    await _writes;
-    await drafts.write(_draftJson());
-    return _checkoutKey!;
+    _checkoutMayHaveOrder = true;
+    _checkoutCompleted = false;
+    _checkoutBagSignature = _bagSignature;
+    final key = _checkoutKey!;
+    final snapshot = _draftJson();
+    // Keep writes ordered, even if bag preferences change during persistence.
+    final write = _writes.then((_) => drafts.write(snapshot));
+    _writes = write.catchError((Object _) {});
+    await write;
+    return key;
   }
 
   String _draftJson() => jsonEncode({
@@ -163,6 +186,9 @@ class StoreModel extends ChangeNotifier {
     'favorites': favorites.toList(),
     'checkoutKey': _checkoutKey,
     'checkoutHash': _checkoutHash,
+    'checkoutBagSignature': _checkoutBagSignature,
+    'checkoutMayHaveOrder': _checkoutMayHaveOrder,
+    'checkoutCompleted': _checkoutCompleted,
   });
 
   void _changed() {

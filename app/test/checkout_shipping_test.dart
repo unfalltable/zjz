@@ -116,6 +116,39 @@ Future<void> tapSave(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('Restored checkout finds the receipt without creating a new order', (tester) async {
+    const key = '00000000-0000-4000-8000-000000000001';
+    final drafts = MemoryDrafts()..value = jsonEncode({
+      'bag': {'nova': 2},
+      'checkoutKey': key,
+      'checkoutBagSignature': '[["nova",1]]',
+      'checkoutMayHaveOrder': true,
+    });
+    var lookups = 0;
+    final model = testModel(drafts: drafts, client: MockClient((request) async {
+      if (request.url.path == '/api/v1/catalog') return response(catalogFixture);
+      expect(request.method, 'POST');
+      expect(request.url.path, '/api/v1/orders/recover');
+      expect(jsonDecode(request.body), {'idempotencyKey': key, 'email': 'buyer@example.com'});
+      lookups++;
+      if (lookups == 1) return response({'ok': false}, status: 404);
+      return response({'ok': true, 'orderNumber': 'MW-123456', 'totalCents': 12900});
+    }));
+    addTearDown(model.dispose);
+    await model.initialize();
+    await tester.pumpWidget(StoreScope(model: model, child: const MaterialApp(home: CheckoutScreen())));
+    await tester.enterText(find.byType(TextFormField), 'buyer@example.com');
+    await tester.tap(find.widgetWithText(FilledButton, 'Find my recent request'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('No saved request matched.'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Find my recent request'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('MW-123456'), findsOneWidget);
+    expect(lookups, 2);
+    expect(model.count, 2);
+    expect(drafts.value, isNot(contains('buyer@example.com')));
+    expect(drafts.value, isNot(contains('MW-123456')));
+  });
   testWidgets(
     'Child SKU displays its specifications and configured quote totals',
     (tester) async {

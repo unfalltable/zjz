@@ -7,6 +7,37 @@ class Copy {
     'saved': {'en': 'Saved', 'zh': '收藏', 'es': 'Favoritos'},
     'bag': {'en': 'Bag', 'zh': '购物袋', 'es': 'Bolsa'},
     'track': {'en': 'Track order', 'zh': '查订单', 'es': 'Seguimiento'},
+    'recoverCheckout': {
+      'en': 'Find my recent request',
+      'zh': '找回最近的订单需求',
+      'es': 'Encontrar mi solicitud reciente',
+    },
+    'recoverHint': {
+      'en': 'Enter the email used at checkout to find the saved request and its number.',
+      'zh': '输入下单时使用的邮箱，即可查询已保存的需求和订单号。',
+      'es': 'Escribe el correo que usaste al finalizar para encontrar la solicitud y su número.',
+    },
+    'recoveringCheckout': {'en': 'Checking…', 'zh': '正在查询…', 'es': 'Consultando…'},
+    'invalidEmail': {
+      'en': 'Enter a valid email address.',
+      'zh': '请输入有效邮箱。',
+      'es': 'Escribe un correo válido.',
+    },
+    'recoveryNotFound': {
+      'en': 'No saved request matched. Check the email or retry with the same checkout details.',
+      'zh': '未找到匹配的订单需求。请核对邮箱，或返回后使用原下单资料重试。',
+      'es': 'No encontramos una solicitud. Revisa el correo o vuelve a intentarlo con los mismos datos.',
+    },
+    'recoveryUnavailable': {
+      'en': 'We could not check the previous request. Try again in a moment.',
+      'zh': '暂时无法查询上次的订单需求，请稍后重试。',
+      'es': 'No se pudo consultar la solicitud anterior. Vuelve a intentarlo en breve.',
+    },
+    'recoveryFound': {
+      'en': 'Your saved request was found.',
+      'zh': '已找回保存的订单需求。',
+      'es': 'Encontramos tu solicitud guardada.',
+    },
     'search': {
       'en': 'Search interesting finds',
       'zh': '搜索你的心头好',

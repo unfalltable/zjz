@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../data/commerce_api.dart';
 import '../data/models.dart';
 import '../data/shipping.dart';
 import '../l10n/strings.dart';
@@ -12,13 +13,16 @@ import 'shop.dart';
 import 'store_scope.dart';
 
 class CheckoutScreen extends StatefulWidget {
-  const CheckoutScreen({super.key});
+  const CheckoutScreen({super.key, this.openRecovery = false});
+  final bool openRecovery;
   @override
   State<CheckoutScreen> createState() => _CheckoutScreenState();
 }
 
 class _CheckoutScreenState extends State<CheckoutScreen> {
   final _form = GlobalKey<FormState>();
+  final _recoveryForm = GlobalKey<FormState>();
+  final _recoveryEmail = TextEditingController();
   final _fields = {
     for (final key in [
       'email',
@@ -40,7 +44,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   bool _quoteEnabled = false, _quoteLoading = false, _quoteFailed = false;
   int _quoteRequest = 0;
   String? _error;
-  bool _saving = false;
+  bool _saving = false, _skipRecovery = false, _recoveredReceipt = false;
   OrderReceipt? _receipt;
   List<Map<String, dynamic>> _items(StoreModel model) {
     final ids = model.bag.keys.toList()..sort();
@@ -57,7 +61,12 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       !model.loading &&
       model.error == null &&
       model.count > 0 &&
-      _receipt == null;
+      _receipt == null &&
+      _recoveryKey(model) == null;
+
+  String? _recoveryKey(StoreModel model) => _skipRecovery
+      ? null
+      : model.checkoutRecoveryKey(includeCompleted: widget.openRecovery);
 
   @override
   void didChangeDependencies() {
@@ -159,21 +168,32 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     };
     setState(() {
       _saving = true;
+      _skipRecovery = true;
       _error = null;
     });
+    String? key;
     try {
-      input['idempotencyKey'] = await model.checkoutKeyFor(input);
+      key = await model.checkoutKeyFor(input);
+      input['idempotencyKey'] = key;
       // Local persistence may yield while the destination or bag changes.
-      if (!mounted) return;
-      if (!identical(_quotes, quotes) || _selectedQuote(model) != quote) {
-        setState(() => _error = Copy(model.locale).t('shippingChanged'));
+      if (!mounted ||
+          !identical(_quotes, quotes) ||
+          _selectedQuote(model) != quote) {
+        model.finishCheckoutAttempt(key, completed: false);
+        if (mounted) {
+          setState(() => _error = Copy(model.locale).t('shippingChanged'));
+        }
         return;
       }
       final receipt = await model.api.createOrder(input);
-      model.clearBag();
+      model.finishCheckoutAttempt(key, completed: true);
       if (!mounted) return;
       setState(() => _receipt = receipt);
     } catch (exception) {
+      if (key != null && exception is ApiException &&
+          (exception.status == 409 || exception.status == 422)) {
+        model.finishCheckoutAttempt(key, completed: false);
+      }
       if (mounted) {
         setState(() {
           _error = exception.toString();
@@ -185,12 +205,96 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     }
   }
 
+  Future<void> _recover(StoreModel model, String key) async {
+    if (_saving || !_recoveryForm.currentState!.validate()) return;
+    FocusScope.of(context).unfocus();
+    final copy = Copy(model.locale);
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final receipt = await model.api.recoverOrder(
+        key,
+        _recoveryEmail.text.trim(),
+      );
+      model.finishCheckoutAttempt(key, completed: true);
+      if (mounted) {
+        setState(() {
+          _receipt = receipt;
+          _recoveredReceipt = true;
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _error = copy.t(error is ApiException && error.status == 404
+              ? 'recoveryNotFound'
+              : 'recoveryUnavailable');
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Widget _recoveryPanel(StoreModel model, Copy copy, String key) => Form(
+    key: _recoveryForm,
+    child: ListView(
+      padding: const EdgeInsets.all(24),
+      children: [
+        Text(
+          copy.t('recoverCheckout'),
+          style: Theme.of(context).textTheme.headlineMedium,
+        ),
+        const SizedBox(height: 16),
+        Text(copy.t('recoverHint')),
+        const SizedBox(height: 24),
+        TextFormField(
+          controller: _recoveryEmail,
+          enabled: !_saving,
+          keyboardType: TextInputType.emailAddress,
+          autofillHints: const [AutofillHints.email],
+          decoration: InputDecoration(labelText: copy.t('email')),
+          maxLength: 254,
+          validator: (value) =>
+              RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(value?.trim() ?? '')
+              ? null
+              : copy.t('invalidEmail'),
+        ),
+        if (_error != null)
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              _error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ),
+        const SizedBox(height: 16),
+        FilledButton(
+          onPressed: _saving ? null : () => _recover(model, key),
+          child: Text(copy.t(_saving ? 'recoveringCheckout' : 'recoverCheckout')),
+        ),
+        TextButton(
+          onPressed: _saving ? null : () => setState(() {
+            _skipRecovery = true;
+            _error = null;
+            _refreshQuote(model);
+          }),
+          child: Text(copy.t('back')),
+        ),
+      ],
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final model = StoreScope.of(context), copy = Copy(model.locale);
     final quote = _selectedQuote(model);
     final quotes = _currentRequest(model, _quoteRequest) ? _quotes : null;
-    if (model.catalog == null || model.error != null || model.loading) {
+    final recoveryKey = _recoveryKey(model);
+    if (_receipt == null && recoveryKey == null &&
+        (model.catalog == null || model.error != null || model.loading)) {
       return Scaffold(
         appBar: AppBar(title: Text(copy.t('delivery'))),
         body: SafeArea(
@@ -225,7 +329,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                         const Icon(Icons.check_circle_outline, size: 64),
                         const SizedBox(height: 24),
                         Text(
-                          copy.t('pending'),
+                          copy.t(_recoveredReceipt ? 'recoveryFound' : 'pending'),
                           style: Theme.of(context).textTheme.headlineMedium,
                         ),
                         const SizedBox(height: 24),
@@ -238,18 +342,24 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                           '${copy.t('total')}: ${money(_receipt!.totalCents)}',
                         ),
                         const SizedBox(height: 24),
-                        Text(copy.t('paymentNotice')),
-                        const SizedBox(height: 16),
-                        Text(
-                          '${copy.t('taxes')}: ${copy.t('taxNotEstimated')}',
-                        ),
+                        if (!_recoveredReceipt) ...[
+                          Text(copy.t('paymentNotice')),
+                          const SizedBox(height: 16),
+                          Text('${copy.t('taxes')}: ${copy.t('taxNotEstimated')}'),
+                        ],
                         const SizedBox(height: 24),
                         FilledButton(
-                          onPressed: () => context.go('/track'),
+                          onPressed: () => context.go(
+                            Uri(path: '/track', queryParameters: {
+                              'order': _receipt!.orderNumber,
+                            }).toString(),
+                          ),
                           child: Text(copy.t('track')),
                         ),
                       ],
                     )
+                  : recoveryKey != null
+                  ? _recoveryPanel(model, copy, recoveryKey)
                   : model.count == 0
                   ? SingleChildScrollView(child: EmptyFinds(copy: copy))
                   : Form(
@@ -465,6 +575,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
   @override
   void dispose() {
+    _recoveryEmail.dispose();
     for (final field in _fields.values) {
       field.dispose();
     }

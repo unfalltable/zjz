@@ -7,8 +7,9 @@ import 'models.dart';
 import 'shipping.dart';
 
 class ApiException implements Exception {
-  const ApiException(this.message);
+  const ApiException(this.message, {this.status});
   final String message;
+  final int? status;
   @override
   String toString() => message;
 }
@@ -40,6 +41,7 @@ class CommerceApi {
         throw ApiException(
           json['message'] as String? ??
               'Service unavailable. Please try again.',
+          status: response.statusCode,
         );
       }
       return json;
@@ -147,6 +149,12 @@ class CommerceApi {
 
   Future<OrderReceipt> createOrder(Map<String, dynamic> input) async =>
       OrderReceipt.fromJson(await _request('/api/v1/orders', input));
+  Future<OrderReceipt> recoverOrder(String idempotencyKey, String email) async =>
+      OrderReceipt.fromJson(await _request('/api/v1/orders/recover', {
+        'idempotencyKey': idempotencyKey,
+        'email': email,
+      }));
+
   Future<Map<String, dynamic>> track(String orderNumber, String email) async =>
       (await _request('/api/v1/orders/track', {
             'orderNumber': orderNumber,

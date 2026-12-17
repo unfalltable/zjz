@@ -29,14 +29,24 @@ class _MiovaAppState extends State<MiovaApp> {
             builder: (_, _) => const ShopScreen(savedOnly: true),
           ),
           GoRoute(path: '/bag', builder: (_, _) => const BagScreen()),
-          GoRoute(path: '/track', builder: (_, _) => const TrackingScreen()),
+          GoRoute(
+            path: '/track',
+            builder: (_, state) => TrackingScreen(
+              initialOrderNumber: state.uri.queryParameters['order'] ?? '',
+            ),
+          ),
         ],
       ),
       GoRoute(
         path: '/product/:id',
         builder: (_, state) => ProductScreen(id: state.pathParameters['id']!),
       ),
-      GoRoute(path: '/checkout', builder: (_, _) => const CheckoutScreen()),
+      GoRoute(
+        path: '/checkout',
+        builder: (_, state) => CheckoutScreen(
+          openRecovery: state.uri.queryParameters['recover'] == '1',
+        ),
+      ),
     ],
   );
   @override

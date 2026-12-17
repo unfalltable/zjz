@@ -1,18 +1,21 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
 import '../data/models.dart';
 import '../l10n/strings.dart';
 import 'store_scope.dart';
 
 class TrackingScreen extends StatefulWidget {
-  const TrackingScreen({super.key});
+  const TrackingScreen({super.key, this.initialOrderNumber = ''});
+  final String initialOrderNumber;
   @override
   State<TrackingScreen> createState() => _TrackingScreenState();
 }
 
 class _TrackingScreenState extends State<TrackingScreen> {
   final _form = GlobalKey<FormState>();
-  final _number = TextEditingController(), _email = TextEditingController();
+  late final _number = TextEditingController(text: widget.initialOrderNumber);
+  final _email = TextEditingController();
   bool _loading = false;
   String? _error;
   Map<String, dynamic>? _order;
@@ -39,7 +42,8 @@ class _TrackingScreenState extends State<TrackingScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final copy = Copy(StoreScope.of(context).locale);
+    final model = StoreScope.of(context);
+    final copy = Copy(model.locale);
     return Form(
       key: _form,
       child: ListView(
@@ -51,6 +55,11 @@ class _TrackingScreenState extends State<TrackingScreen> {
           ),
           const SizedBox(height: 16),
           Text(copy.t('lookupHint')),
+          if (model.checkoutRecoveryKey(includeCompleted: true) != null)
+            TextButton(
+              onPressed: () => context.go('/checkout?recover=1'),
+              child: Text(copy.t('recoverCheckout')),
+            ),
           const SizedBox(height: 24),
           TextFormField(
             controller: _number,

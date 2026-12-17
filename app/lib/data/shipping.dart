@@ -2,6 +2,7 @@ const shippingMethods = ['standard', 'express', 'priority'];
 const shippingCountries = ['US', 'CA', 'GB', 'DE', 'AU', 'FR'];
 const _shippingReasons = [
   'country_not_served',
+  'item_destination_unsupported',
   'route_disabled',
   'carrier_disabled',
   'no_rule',
