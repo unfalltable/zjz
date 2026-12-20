@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState, useEffect, useState, useSyncExternalStore } from "react";
+import { useRouter } from "next/navigation";
 import {
   Boxes,
   PackagePlus,
@@ -299,12 +300,79 @@ function CatalogTools({ editable, locale }: { editable: boolean; locale: Locale 
   useActionToast(state);
   return <div className="ops-catalog-tools">
     <details className="ops-product-details"><summary>{locale === "zh" ? "创建商品" : "Create product"}</summary><ProductForm editable={editable} locale={locale} /></details>
+    <CsvProductImport editable={editable} locale={locale} />
     <form action={action}>
       <p>{locale === "zh" ? "需要演示模板？仅导入不存在的 SKU，初始库存为 0、默认下架，不覆盖已有商品或订单。" : "Need starter templates? Only missing SKUs are imported, paused with zero stock. Existing products and orders are preserved."}</p>
       <Button variant="outline" type="submit" disabled={!editable || pending}>{pending ? (locale === "zh" ? "导入中" : "Importing") : (locale === "zh" ? "导入下架模板" : "Import paused templates")}</Button>
       <p className="ops-action-message" role={state.kind === "error" ? "alert" : "status"}>{state.message}</p>
     </form>
   </div>;
+}
+
+const sampleCsvTemplate = [
+  "sku,storefront_id,name,price_usd,compare_at_usd,category,image,fulfillment,weight_grams,description_en,description_zh",
+  "MB-HOME-001,ceramic-mug,Matte Ceramic Mug,24.90,32.00,home,https://example.com/mug.jpg,self,450,Stoneware mug for daily coffee,日常磨砂陶瓷杯",
+].join("\n");
+
+function CsvProductImport({ editable, locale }: { editable: boolean; locale: Locale }) {
+  const router = useRouter();
+  const zh = locale === "zh";
+  const [csv, setCsv] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ created: number; skipped: number; errors: Array<{ row: number; sku: string; message: string }> } | null>(null);
+  const [error, setError] = useState("");
+
+  async function onFile(file: File | undefined) {
+    if (!file) return;
+    if (file.size > 500 * 1024) { setError(zh ? "CSV 文件不能超过 500 KB。" : "CSV file must be under 500 KB."); return; }
+    setError("");
+    setCsv(await file.text());
+  }
+
+  async function runImport() {
+    if (!csv.trim() || busy) return;
+    setBusy(true); setError(""); setResult(null);
+    try {
+      const response = await fetch("/api/admin/products/import-csv", {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ csv }),
+      });
+      const data = await response.json().catch(() => null) as {
+        ok?: boolean; message?: string; created?: number; skipped?: number;
+        errors?: Array<{ row: number; sku: string; message: string }>;
+      } | null;
+      if (!response.ok || !data?.ok) throw new Error(data?.message ?? (zh ? "导入失败，请检查 CSV 格式。" : "CSV import failed."));
+      const summary = { created: data.created ?? 0, skipped: data.skipped ?? 0, errors: data.errors ?? [] };
+      setResult(summary);
+      toast.success(zh ? `CSV 导入完成：新建 ${summary.created} 个，跳过已存在 ${summary.skipped} 个。` : `Imported ${summary.created} products (${summary.skipped} skipped).`);
+      if (summary.created > 0) router.refresh();
+    } catch (reason) {
+      const msg = reason instanceof Error ? reason.message : (zh ? "导入失败" : "Import failed");
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <details className="ops-product-details">
+    <summary>{zh ? "CSV 批量导入商品" : "Bulk import products (CSV)"}</summary>
+    <div className="ops-product-form">
+      <p className="ops-field-note">{zh ? "每次最多导入 200 行。新建商品默认下架、库存为 0，已存在 SKU 自动跳过不覆盖。支持字段：sku, storefront_id, name, price_usd, compare_at_usd, category (home|tech|wear), image, fulfillment (self|marketplace|supplier), weight_grams, description_en, description_zh, supplier_url。" : "Up to 200 rows per upload. Imported items start paused with 0 stock; existing SKUs are skipped without overwriting."}</p>
+      <div className="admin-carrier-presets">
+        <a className="admin-button" href={`data:text/csv;charset=utf-8,${encodeURIComponent(sampleCsvTemplate)}`} download="mioboo-products-template.csv">{zh ? "下载 CSV 模板" : "Download CSV template"}</a>
+        <label className="admin-button"><span>{zh ? "选择 CSV 文件" : "Choose CSV file"}</span><input type="file" accept=".csv,text/csv" style={{ display: "none" }} disabled={!editable || busy} onChange={(e) => { void onFile(e.target.files?.[0]); e.target.value = ""; }} /></label>
+      </div>
+      <label className="admin-field wide"><span>{zh ? "或直接粘贴 CSV 内容" : "Or paste CSV content"}</span><textarea rows={5} value={csv} onChange={(e) => setCsv(e.target.value)} disabled={!editable || busy} placeholder={sampleCsvTemplate} /></label>
+      <Button type="button" disabled={!editable || busy || !csv.trim()} onClick={() => void runImport()}>{busy ? (zh ? "正在导入…" : "Importing…") : (zh ? "开始导入（默认下架）" : "Import as paused products")}</Button>
+      {error && <p className="admin-feedback error" role="alert">{error}</p>}
+      {result && <div className="admin-feedback success" role="status">
+        <p>{zh ? `结果：新建 ${result.created} 个，跳过已有 ${result.skipped} 个，格式错误 ${result.errors.length} 行。` : `Created ${result.created}, skipped ${result.skipped}, errors ${result.errors.length}.`}</p>
+        {result.errors.length > 0 && <ul>{result.errors.slice(0, 20).map((item) => <li key={`${item.row}:${item.sku}`}>{zh ? `第 ${item.row} 行` : `Row ${item.row}`} ({item.sku}): {item.message}</li>)}</ul>}
+      </div>}
+    </div>
+  </details>;
 }
 
 function ProductEditor({ product, editable, locale }: { product: OpsProduct; editable: boolean; locale: Locale }) {

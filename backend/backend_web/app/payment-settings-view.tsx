@@ -157,7 +157,12 @@ export function PaymentSettingsView({ locale, enabled, revision }: { locale: Loc
             </label>
           </div>)}
           <div className="payment-channel-config wide">
-            <h3>{t(locale, "Waffo 正式收款", "Waffo live payments")}</h3>
+            <div className="admin-record-title">
+              <h3>{t(locale, "Waffo 正式收款", "Waffo live payments")}</h3>
+              {workspace.liveStatus && <span className={`admin-tag ${workspace.liveStatus.waffo.available ? "confirmed" : "pending"}`}>
+                {workspace.liveStatus.waffo.available ? t(locale, "商城收银台已就绪", "Live on storefront") : t(locale, "未就绪（检查开关与商城密钥）", "Not live on storefront")}
+              </span>}
+            </div>
             <label className="admin-check">
               <input type="checkbox" name="waffo-live-enabled" defaultChecked={workspace.settings.waffoLiveEnabled === true} />
               {t(locale, "优先显示 Waffo 托管收银台", "Offer Waffo hosted checkout first")}
@@ -167,7 +172,12 @@ export function PaymentSettingsView({ locale, enabled, revision }: { locale: Loc
             <p className="wide">{t(locale, "付款通知地址", "Notification endpoint")} <code>/api/v1/payments/waffo/webhook</code></p>
           </div>
           <div className="payment-channel-config wide">
-            <h3>{t(locale, "Stripe 正式收款", "Stripe live payments")}</h3>
+            <div className="admin-record-title">
+              <h3>{t(locale, "Stripe 正式收款", "Stripe live payments")}</h3>
+              {workspace.liveStatus && <span className={`admin-tag ${workspace.liveStatus.stripe.available ? "confirmed" : "pending"}`}>
+                {workspace.liveStatus.stripe.available ? t(locale, "商城收银台已就绪", "Live on storefront") : t(locale, "未就绪（检查开关与商城密钥）", "Not live on storefront")}
+              </span>}
+            </div>
             <label className="admin-check">
               <input type="checkbox" name="stripe-live-enabled" defaultChecked={workspace.settings.stripeLiveEnabled === true} />
               {t(locale, "允许顾客使用银行卡和 Apple Pay 付款", "Allow customers to pay by card and Apple Pay")}

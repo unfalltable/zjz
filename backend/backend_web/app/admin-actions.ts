@@ -83,10 +83,20 @@ export async function createAfterSaleAction(_previous: OpsActionState, data: For
     "售后申请已受理，不会执行资金退款。");
 }
 export async function updateAfterSaleAction(_previous: OpsActionState, data: FormData) {
-  return execute(z.object({ caseId: id, expectedVersion: version, action: z.enum(["approve", "reject", "receive", "queue_refund", "close"]), note, restock: z.boolean() }),
-    { caseId: data.get("caseId"), expectedVersion: data.get("expectedVersion"), action: data.get("action"), note: data.get("note"), restock: checkbox(data, "restock") },
+  const rawRefundId = String(data.get("providerRefundId") ?? "").trim();
+  const action = data.get("action");
+  return execute(z.object({
+      caseId: id, expectedVersion: version,
+      action: z.enum(["approve", "reject", "receive", "queue_refund", "close", "record_refund", "execute_refund"]),
+      note, restock: z.boolean(),
+      providerRefundId: z.string().trim().max(120).optional(),
+    }),
+    { caseId: data.get("caseId"), expectedVersion: data.get("expectedVersion"), action, note: data.get("note"),
+      restock: checkbox(data, "restock"), providerRefundId: rawRefundId || undefined },
     (owner, value) => updateAfterSale(owner, value.caseId, value.expectedVersion, value),
-    "售后处理已保存。待退款仅为账务待办，不代表已退款。");
+    action === "execute_refund" ? "已调用支付渠道原路退款并结案，退款单号已留档。"
+      : action === "record_refund" ? "已登记外部退款单号并结案。"
+      : "售后处理已保存。待退款仅为账务待办，不代表已退款。");
 }
 export async function saveShippingRuleAction(_previous: OpsActionState, data: FormData) {
   return execute(z.object({ id, name: z.string().trim().min(1).max(100), method: z.enum(shippingMethods),
