@@ -15,6 +15,7 @@ Environment=ACCOUNT_HOST=127.0.0.1
 Environment=ACCOUNT_PORT=3002
 Environment=ACCOUNT_UPLOAD_PATH=/srv/miova/data/account-avatars
 EnvironmentFile=/etc/miova/account.env
+EnvironmentFile=-/etc/miova/resend.env
 EnvironmentFile=-/run/miova/resend.env
 ExecStart=/usr/bin/node /srv/miova/current/backend/api/account/api_server.cjs
 Restart=on-failure
