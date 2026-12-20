@@ -41,7 +41,18 @@
 .customer-account-privacy svg { flex-shrink: 0; width: 17px; height: 17px; }
 .customer-account-facts { display: grid; grid-template-columns: 125px minmax(0, 1fr); gap: 12px; margin-bottom: 28px; font-size: 14px; }
 .customer-account-facts dt { color: #535971; } .customer-account-facts dd { margin: 0; overflow-wrap: anywhere; }
-.customer-account-avatar, .customer-account-security, .customer-account-orders { margin-top: 28px; padding-top: 22px; border-top: 1px solid #dde0ea; }
+.customer-account-avatar, .customer-account-security, .customer-account-orders, .customer-account-address { margin-top: 28px; padding-top: 22px; border-top: 1px solid #dde0ea; }
+.customer-account-address summary { display: flex; align-items: center; gap: 8px; min-height: 44px; font-weight: 700; font-size: 16px; }
+.customer-account-address summary small { margin-left: auto; font-weight: 500; font-size: 13px; color: #535971; }
+.customer-account-address form { margin-top: 14px; }
+.customer-address-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.customer-account-danger { display: inline-flex; gap: 8px; align-items: center; justify-content: center; min-height: 46px; border: 1px solid #bb3242; border-radius: 5px; padding: 10px 16px; background: #bb3242; color: white; font-size: 14px; font-weight: 650; }
+.customer-order-aftersales { font-size: 13px; display: grid; gap: 4px; padding-top: 6px; border-top: 1px dashed #dde0ea; }
+.customer-order-aftersales > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; color: #363c52; }
+.customer-aftersale-form { display: grid; gap: 12px; padding-top: 12px; margin-top: 6px; border-top: 1px solid #dde0ea; }
+.customer-aftersale-form label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; }
+.customer-aftersale-form input, .customer-aftersale-form select { min-height: 42px; padding: 8px 10px; border: 1px solid #b8bed0; border-radius: 5px; background: white; font-size: 14px; }
+@media (max-width: 520px) { .customer-address-grid { grid-template-columns: 1fr; } }
 .customer-account-avatar h2, .customer-account-orders h2 { font-size: 18px; margin: 0 0 16px; display: inline-flex; align-items: center; gap: 8px; }
 .customer-orders-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .customer-orders-head h2 { margin: 0; }

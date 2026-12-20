@@ -290,7 +290,7 @@ export default function Home() {
         <details className="market-help" id="shopping-help"><summary><h2>{t.shippingTitle}</h2><ChevronDown aria-hidden="true" /></summary><div className="market-help-grid">{t.shippingSteps.map(([title, body]) => <article key={title}><h3>{title}</h3><p>{body}</p></article>)}</div></details>
       </div>
 
-      <footer className="store-footer market-footer"><a className="brand footer-brand" href="#top"><span className="brand-mark" aria-hidden="true">M</span><span>{brandName}</span></a><p>{t.footer}<small>{t.currency}</small></p><nav aria-label={t.shoppingHelp}><a href="#products" onClick={resetFilters}>{t.all}</a><a href="/track">{t.track}</a><a href="#shopping-help" onClick={openShoppingHelp}>{t.shoppingHelp}</a><a href="#top">{t.backTop}</a></nav></footer>
+      <footer className="store-footer market-footer"><a className="brand footer-brand" href="#top"><span className="brand-mark" aria-hidden="true">M</span><span>{brandName}</span></a><p>{t.footer}<small>{t.currency}</small></p><nav aria-label={t.shoppingHelp}><a href="#products" onClick={resetFilters}>{t.all}</a><a href="/track">{t.track}</a><a href="/shipping-policy">{t.shippingPolicy}</a><a href="/returns">{t.returnsPolicy}</a><a href="/privacy">{t.privacyPolicy}</a><a href="/terms">{t.termsPolicy}</a><a href="/contact">{t.contactUs}</a><a href="#top">{t.backTop}</a></nav></footer>
 
       <Sheet open={Boolean(selectedProduct)} onOpenChange={(open) => !open && setSelectedProductId(null)}>
         <SheetContent className="store-detail-sheet market-sheet" closeLabel={t.close}>{selectedProduct && <>

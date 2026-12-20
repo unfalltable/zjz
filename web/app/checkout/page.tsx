@@ -85,6 +85,7 @@ export default function CheckoutPage() {
   const [fields, setFields] = useState<CheckoutFields>(initialFields);
   const [errors, setErrors] = useState<Partial<Record<FieldName, string>>>({});
   const [marketing, setMarketing] = useState(false);
+  const [saveAddress, setSaveAddress] = useState(true);
   const [hydrated, setHydrated] = useState(false);
   const [signedInUser, setSignedInUser] = useState<{ email: string | null; nickname: string } | null>(null);
   const [orderNumber, setOrderNumber] = useState<string | null>(null);
@@ -143,6 +144,36 @@ export default function CheckoutPage() {
       setSignedInUser({ email, nickname });
       if (email) {
         setFields((current) => (current.email.trim() ? current : { ...current, email }));
+      }
+      const addressRes = await fetch("/api/v1/account/address", {
+        method: "GET", credentials: "same-origin", cache: "no-store",
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+      }).catch(() => null);
+      if (!addressRes?.ok || controller.signal.aborted) return;
+      const addrBody = await addressRes.json().catch(() => null) as {
+        ok?: boolean;
+        address?: {
+          firstName?: string; lastName?: string; destination?: string;
+          address?: string; apartment?: string; city?: string;
+          region?: string; postal?: string; phone?: string;
+        } | null;
+      } | null;
+      const saved = addrBody?.ok ? addrBody.address : null;
+      if (!saved || controller.signal.aborted) return;
+      setFields((current) => ({
+        ...current,
+        firstName: current.firstName.trim() ? current.firstName : (saved.firstName ?? ""),
+        lastName: current.lastName.trim() ? current.lastName : (saved.lastName ?? ""),
+        address: current.address.trim() ? current.address : (saved.address ?? ""),
+        apartment: current.apartment.trim() ? current.apartment : (saved.apartment ?? ""),
+        city: current.city.trim() ? current.city : (saved.city ?? ""),
+        region: current.region.trim() ? current.region : (saved.region ?? ""),
+        postal: current.postal.trim() ? current.postal : (saved.postal ?? ""),
+        phone: current.phone.trim() ? current.phone : (saved.phone ?? ""),
+      }));
+      if (saved.destination && Object.hasOwn(destinations, saved.destination)) {
+        setDestination(saved.destination as DestinationCode);
+        writeBrowserValue(DESTINATION_STORAGE_KEY, saved.destination);
       }
     }).catch(() => {});
     return () => controller.abort();
@@ -251,6 +282,23 @@ export default function CheckoutPage() {
     if (catalogLoading || catalogError || invalidBag || !cartLines.length || shippingUnavailable) return;
     if (!validateCurrentStep()) return;
     if (step < 3) {
+      if (step === 1 && signedInUser && saveAddress) {
+        void fetch("/api/v1/account/address", {
+          method: "PUT", credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            firstName: fields.firstName.trim(),
+            lastName: fields.lastName.trim(),
+            destination,
+            address: fields.address.trim(),
+            apartment: fields.apartment.trim(),
+            city: fields.city.trim(),
+            region: fields.region.trim(),
+            postal: fields.postal.trim(),
+            phone: fields.phone.trim(),
+          }),
+        }).catch(() => {});
+      }
       if (step === 2) setReviewedShipping(quoteResponse);
       setStep((step + 1) as CheckoutStep);
       scrollWithoutMotion();
@@ -537,6 +585,12 @@ export default function CheckoutPage() {
                   <CheckoutField label={t.postal} name="postal" value={fields.postal} error={errors.postal} autoComplete="postal-code" onChange={updateField} onBlur={onBlur} />
                 </div>
                 <CheckoutField label={t.phone} name="phone" type="tel" value={fields.phone} error={errors.phone} autoComplete="tel" onChange={updateField} onBlur={onBlur} />
+                {signedInUser && (
+                  <label className="checkout-check">
+                    <Checkbox checked={saveAddress} onCheckedChange={(checked) => setSaveAddress(checked === true)} />
+                    <span>{locale === "zh" ? "保存为默认收货地址（下次下单自动填写）" : locale === "es" ? "Guardar como dirección de envío predeterminada" : "Save as my default shipping address"}</span>
+                  </label>
+                )}
               </fieldset>
               <Button type="submit" className="checkout-next" disabled={invalidBag || isSubmitting || shippingUnavailable}>{t.continueShipping}</Button>
             </form>

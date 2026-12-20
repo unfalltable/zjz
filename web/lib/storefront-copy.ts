@@ -38,6 +38,7 @@ export const storefrontCopy = {
       ["Before you save", "Online payment is not active. Saving a shopping request does not charge you, reserve stock or start shipping. Look up its status with your request number and email."],
     ],
     footer: "Home, tech and everyday finds.", backTop: "Back to top", currency: "Prices in USD", close: "Close",
+    shippingPolicy: "Shipping Policy", returnsPolicy: "Returns & Refunds", privacyPolicy: "Privacy", termsPolicy: "Terms", contactUs: "Contact",
   },
   zh: {
     announcement: "家居、数码、日常好物，一站逛",
@@ -77,6 +78,7 @@ export const storefrontCopy = {
       ["保存前请确认", "在线支付暂未开通。保存购物需求不会扣款、不锁定库存，也不会安排发货。可凭需求编号和邮箱查询状态。"],
     ],
     footer: "家居、数码与日常好物。", backTop: "回到顶部", currency: "商品以 USD 标价", close: "关闭",
+    shippingPolicy: "配送政策", returnsPolicy: "退换退款", privacyPolicy: "隐私政策", termsPolicy: "服务条款", contactUs: "联系我们",
   },
   es: {
     announcement: "Hogar, electrónica y artículos para cada día",
@@ -116,5 +118,6 @@ export const storefrontCopy = {
       ["Antes de guardar", "El pago en línea aún no está activo. Guardar una solicitud no cobra, no reserva existencias ni inicia el envío. Consulta el estado con el número de solicitud y tu correo."],
     ],
     footer: "Hogar, electrónica y artículos cotidianos.", backTop: "Volver arriba", currency: "Precios en USD", close: "Cerrar",
+    shippingPolicy: "Envíos", returnsPolicy: "Devoluciones", privacyPolicy: "Privacidad", termsPolicy: "Términos", contactUs: "Contacto",
   },
 } as const;

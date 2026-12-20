@@ -1,12 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, Eye, EyeOff, Globe2, LogOut, Package, RefreshCw, ShieldCheck, UserRound } from "lucide-react";
+import { ArrowLeft, Eye, EyeOff, Globe2, LogOut, MapPin, Package, RefreshCw, ShieldCheck, UserRound } from "lucide-react";
 import { CheckoutPaymentButton, useCheckoutProviders } from "@/components/stripe-payment-button";
 import { useStoreLocale } from "@/hooks/use-storefront";
 import { AccountClientError, accountCodeRequest, accountErrorMessage, type AccountMode } from "@/lib/account-client";
 import type { OrderStatus } from "@shared/ops-types";
-import type { StoreLocale } from "@shared/catalog";
+import { destinations, type DestinationCode, type StoreLocale } from "@shared/catalog";
 import "./customer-account.css";
 
 type User = { user_id: string; nickname: string | null; email: string | null; backup_email?: string | null; phone: string | null; phone_country_code?: string | null; avatar_url: string | null; has_google?: boolean; has_apple?: boolean };
@@ -14,12 +14,26 @@ type Capabilities = { email: boolean; sms: boolean; google: boolean; apple: bool
 type Captcha = { captcha_id: string; image: string; expires_in: number };
 type Reply<T> = { success: boolean; message?: string; data: T };
 type Mode = AccountMode;
+type CustomerOrderLine = {
+  sku: string; name: string; quantity: number; priceCents: number;
+  shippedQuantity: number; claimableQuantity: number;
+};
+type CustomerAfterSale = {
+  id: string; kind: "return" | "refund"; status: string; amountCents: number;
+  providerRefundId: string | null; createdAt: string;
+};
+type CustomerAddressForm = {
+  firstName: string; lastName: string; destination: DestinationCode;
+  address: string; apartment: string; city: string; region: string; postal: string; phone: string;
+};
 type CustomerOrder = {
   orderNumber: string; productName: string; amountCents: number; currency: string;
   paymentStatus: "pending" | "paid" | "failed" | "refunded"; status: OrderStatus; progress: number;
   reviewStatus: "unreviewed" | "confirmed" | "cancelled"; customerEmail: string;
   createdAt: string; updatedAt: string;
   shipments: Array<{ carrierName: string; trackingNumber: string; trackingUrl: string | null; status: "shipped" | "transit" | "delivered"; updatedAt: string }>;
+  lines?: CustomerOrderLine[];
+  afterSales?: CustomerAfterSale[];
 };
 async function api<T>(path: string, body?: object | FormData, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`/api/account/${path}`, { method: body === undefined ? "GET" : "POST", credentials: "same-origin", cache: "no-store", signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000),
@@ -180,6 +194,7 @@ export function CustomerAccount() {
         {capabilities && user && <><dl className="customer-account-facts"><dt>{tr("账户编号", "Account ID", "ID de cuenta")}</dt><dd>{user.user_id}</dd><dt>{tr("邮箱", "Email", "Correo")}</dt><dd>{user.email || "—"}</dd><dt>{tr("手机号", "Phone", "Teléfono")}</dt><dd>{`${user.phone_country_code ?? ""} ${user.phone ?? "—"}`}</dd><dt>{tr("第三方账户", "Connected providers", "Proveedores conectados")}</dt><dd>{[user.has_google ? "Google" : "", user.has_apple ? "Apple" : ""].filter(Boolean).join(", ") || "—"}</dd></dl>
           <form className="customer-account-form" onSubmit={event => { event.preventDefault(); void run(async () => { await api("nickname", { nickname }); setUser({ ...user, nickname }); setNotice(tr("昵称已保存。", "Name saved.", "Nombre guardado.")); }); }}><fieldset disabled={busy}><label>{tr("昵称", "Display name", "Nombre visible")}<input autoComplete="nickname" name="nickname" value={nickname} maxLength={100} required onChange={event => setNickname(event.target.value)} /></label><button className="customer-account-primary" type="submit">{tr("保存昵称", "Save name", "Guardar nombre")}</button></fieldset></form>
           <section className="customer-account-avatar"><h2>{tr("头像", "Profile photo", "Foto de perfil")}</h2>{/^\/api\/account\/avatar\/files\/[a-f0-9]{32}\.webp$/.test(user.avatar_url ?? "") && <img src={user.avatar_url!} width={80} height={80} alt={tr("当前头像", "Current profile photo", "Foto actual")} />}{capabilities.avatar === false && <p>{tr("头像存储尚未配置。", "Profile photo storage is not configured.", "El almacenamiento de fotos no está configurado.")}</p>}<label>{tr("上传 JPEG、PNG 或 WebP，最大 5 MB", "Upload JPEG, PNG or WebP, up to 5 MB", "Sube JPEG, PNG o WebP, hasta 5 MB")}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy || capabilities.avatar === false} onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (!file) return; void run(async () => { if (file.size > 5 * 1024 * 1024) throw new Error("Maximum image size is 5 MB."); const data = new FormData(); data.set("avatar", file); const result = await api<{ avatar_url: string }>("avatar", data); setUser({ ...user, avatar_url: result.avatar_url }); setNotice(tr("头像已更新。", "Profile photo updated.", "Foto actualizada.")); }); }} /></label></section>
+          <CustomerAddressSection locale={locale} />
           <CustomerOrdersSection orders={orders} loading={ordersLoading} error={ordersError} locale={locale} providers={providers} onRefresh={() => setOrdersRevision(v => v + 1)} />
           <PasswordChange disabled={busy} locale={locale} run={run} onSaved={() => { setUser(null); setNotice(tr("密码已修改，所有旧会话已失效，请重新登录。", "Password changed. Previous sessions expired; sign in again.", "Contraseña cambiada. Las sesiones anteriores caducaron; vuelve a iniciar sesión.")); }} />
           <div className="customer-account-links"><a href="/track">{tr("查询订单", "Track an order", "Seguir un pedido")}</a><button type="button" disabled={busy} onClick={() => void run(async () => { await api("logout", {}); setUser(null); clearChallenge(); setNotice(tr("已退出登录。", "You are signed out.", "Has cerrado sesión.")); })}><LogOut aria-hidden="true" />{tr("退出登录", "Sign out", "Cerrar sesión")}</button></div>
@@ -189,11 +204,102 @@ export function CustomerAccount() {
     </div></main>;
 }
 
+function CustomerAddressSection({ locale }: { locale: StoreLocale }) {
+  const tr = (zh: string, en: string, es: string) => locale === "zh" ? zh : locale === "es" ? es : en;
+  const [form, setForm] = useState<CustomerAddressForm>({
+    firstName: "", lastName: "", destination: "US", address: "", apartment: "", city: "", region: "", postal: "", phone: "",
+  });
+  const [loaded, setLoaded] = useState(false);
+  const [hasSaved, setHasSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/v1/account/address", { cache: "no-store", credentials: "same-origin", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]) })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const body = await res.json().catch(() => null) as { ok?: boolean; address?: Partial<CustomerAddressForm> | null } | null;
+        if (controller.signal.aborted || !body?.ok) return;
+        if (body.address) {
+          setHasSaved(true);
+          setForm({
+            firstName: body.address.firstName ?? "",
+            lastName: body.address.lastName ?? "",
+            destination: (body.address.destination && Object.hasOwn(destinations, body.address.destination) ? body.address.destination : "US") as DestinationCode,
+            address: body.address.address ?? "",
+            apartment: body.address.apartment ?? "",
+            city: body.address.city ?? "",
+            region: body.address.region ?? "",
+            postal: body.address.postal ?? "",
+            phone: body.address.phone ?? "",
+          });
+        }
+      })
+      .catch(() => {})
+      .finally(() => { if (!controller.signal.aborted) setLoaded(true); });
+    return () => controller.abort();
+  }, []);
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving) return;
+    setSaving(true); setFeedback(null);
+    try {
+      const res = await fetch("/api/v1/account/address", {
+        method: "PUT", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(form),
+      });
+      const body = await res.json().catch(() => null) as { ok?: boolean; message?: string } | null;
+      if (!res.ok || !body?.ok) throw new Error(body?.message ?? tr("保存地址失败，请检查必填字段。", "Could not save address. Please check required fields.", "No se pudo guardar la dirección."));
+      setHasSaved(true);
+      setFeedback({ kind: "ok", text: tr("默认收货地址已保存，下次结账会自动填充。", "Default shipping address saved for future checkouts.", "Dirección predeterminada guardada.") });
+    } catch (reason) {
+      setFeedback({ kind: "err", text: reason instanceof Error ? reason.message : tr("保存失败", "Save failed", "Error al guardar") });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <details className="customer-account-address">
+    <summary><MapPin aria-hidden="true" /><span>{tr("默认收货地址", "Default shipping address", "Dirección de envío predeterminada")}</span>{loaded && hasSaved && <small>{form.city}, {destinations[form.destination][locale]}</small>}</summary>
+    {feedback && <p className={`customer-account-feedback ${feedback.kind === "ok" ? "success" : "error"}`} role="status">{feedback.text}</p>}
+    <form className="customer-account-form" onSubmit={save}>
+      <fieldset disabled={saving}>
+        <div className="customer-address-grid">
+          <label>{tr("名", "First name", "Nombre")}<input required maxLength={80} value={form.firstName} onChange={e => setForm({ ...form, firstName: e.target.value })} /></label>
+          <label>{tr("姓", "Last name", "Apellido")}<input required maxLength={80} value={form.lastName} onChange={e => setForm({ ...form, lastName: e.target.value })} /></label>
+        </div>
+        <label>{tr("国家/地区", "Country / Region", "País")}<select value={form.destination} onChange={e => setForm({ ...form, destination: e.target.value as DestinationCode })}>{Object.entries(destinations).map(([code, names]) => <option key={code} value={code}>{names[locale]}</option>)}</select></label>
+        <label>{tr("街道地址", "Street address", "Dirección")}<input required minLength={3} maxLength={180} value={form.address} onChange={e => setForm({ ...form, address: e.target.value })} /></label>
+        <label>{tr("门牌/公寓（可选）", "Apartment / Suite (optional)", "Piso / Puerta (opcional)")}<input maxLength={80} value={form.apartment} onChange={e => setForm({ ...form, apartment: e.target.value })} /></label>
+        <div className="customer-address-grid">
+          <label>{tr("城市", "City", "Ciudad")}<input required maxLength={100} value={form.city} onChange={e => setForm({ ...form, city: e.target.value })} /></label>
+          <label>{tr("州/省（可选）", "State / Province", "Estado / Provincia")}<input maxLength={100} value={form.region} onChange={e => setForm({ ...form, region: e.target.value })} /></label>
+        </div>
+        <div className="customer-address-grid">
+          <label>{tr("邮编", "Postal code", "Código postal")}<input required minLength={3} maxLength={20} value={form.postal} onChange={e => setForm({ ...form, postal: e.target.value })} /></label>
+          <label>{tr("联系电话", "Phone", "Teléfono")}<input required minLength={7} maxLength={30} value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} /></label>
+        </div>
+        <button className="customer-account-primary" type="submit">{saving ? tr("保存中…", "Saving…", "Guardando…") : tr("保存默认地址", "Save address", "Guardar dirección")}</button>
+      </fieldset>
+    </form>
+  </details>;
+}
+
 function CustomerOrdersSection({ orders, loading, error, locale, providers, onRefresh }: {
   orders: CustomerOrder[]; loading: boolean; error: string; locale: StoreLocale;
   providers: Array<"stripe" | "waffo">; onRefresh: () => void;
 }) {
   const tr = (zh: string, en: string, es: string) => locale === "zh" ? zh : locale === "es" ? es : en;
+  const [confirmCancel, setConfirmCancel] = useState<string | null>(null);
+  const [openAfterSale, setOpenAfterSale] = useState<string | null>(null);
+  const [afterSaleKind, setAfterSaleKind] = useState<"return" | "refund">("return");
+  const [afterSaleReason, setAfterSaleReason] = useState("");
+  const [actionBusy, setActionBusy] = useState(false);
+  const [actionMsg, setActionMsg] = useState<{ order: string; kind: "ok" | "err"; text: string } | null>(null);
+
   const statusLabels: Record<OrderStatus, [string, string, string]> = {
     payment_pending: ["待付款", "Payment pending", "Pago pendiente"],
     purchase: ["采购中", "Sourcing", "Abastecimiento"],
@@ -202,7 +308,70 @@ function CustomerOrdersSection({ orders, loading, error, locale, providers, onRe
     transit: ["国际运输", "In transit", "En tránsito"],
     delivered: ["已送达", "Delivered", "Entregado"],
   };
+  const afterSaleStatusLabel = (status: string) => ({
+    requested: tr("已提交待审", "Requested", "Solicitado"),
+    approved: tr("已审核通过", "Approved", "Aprobado"),
+    rejected: tr("已驳回", "Rejected", "Rechazado"),
+    received: tr("已收到退货", "Return received", "Recibido"),
+    refund_pending: tr("待原路退款", "Refund queued", "Reembolso pendiente"),
+    closed: tr("已结案", "Completed", "Cerrado"),
+  })[status] ?? status;
   const idx = locale === "zh" ? 0 : locale === "es" ? 2 : 1;
+
+  async function cancelOrder(orderNumber: string) {
+    if (actionBusy) return;
+    setActionBusy(true); setActionMsg(null);
+    try {
+      const res = await fetch(`/api/v1/account/orders/${encodeURIComponent(orderNumber)}`, {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "cancel" }),
+      });
+      const body = await res.json().catch(() => null) as { ok?: boolean; message?: string } | null;
+      if (!res.ok || !body?.ok) throw new Error(body?.message ?? tr("取消订单失败。", "Could not cancel order.", "No se pudo cancelar el pedido."));
+      setConfirmCancel(null);
+      setActionMsg({ order: orderNumber, kind: "ok", text: tr("订单已取消。", "Order cancelled.", "Pedido cancelado.") });
+      onRefresh();
+    } catch (reason) {
+      setActionMsg({ order: orderNumber, kind: "err", text: reason instanceof Error ? reason.message : tr("操作失败", "Action failed", "Error") });
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function submitAfterSale(event: FormEvent<HTMLFormElement>, order: CustomerOrder) {
+    event.preventDefault();
+    if (actionBusy) return;
+    const claimable = (order.lines ?? []).filter((line) => line.claimableQuantity > 0);
+    if (!claimable.length) return;
+    const itemTotal = claimable.reduce((sum, line) => sum + line.priceCents * line.claimableQuantity, 0);
+    const remainingOrderBalance = Math.max(0, order.amountCents - (order.afterSales ?? []).filter(c => c.status !== "rejected").reduce((sum, c) => sum + c.amountCents, 0));
+    const amountCents = Math.min(itemTotal, remainingOrderBalance);
+    setActionBusy(true); setActionMsg(null);
+    try {
+      const res = await fetch(`/api/v1/account/orders/${encodeURIComponent(order.orderNumber)}`, {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "after_sale",
+          kind: afterSaleKind,
+          reason: afterSaleReason.trim(),
+          lines: claimable.map((line) => ({ sku: line.sku, quantity: line.claimableQuantity })),
+          amountCents,
+        }),
+      });
+      const body = await res.json().catch(() => null) as { ok?: boolean; message?: string } | null;
+      if (!res.ok || !body?.ok) throw new Error(body?.message ?? tr("提交售后失败。", "Could not submit after-sale request.", "No se pudo enviar la solicitud."));
+      setOpenAfterSale(null); setAfterSaleReason("");
+      setActionMsg({ order: order.orderNumber, kind: "ok", text: tr("售后申请已提交，门店运营将尽快审核。", "After-sale request submitted for review.", "Solicitud posventa enviada.") });
+      onRefresh();
+    } catch (reason) {
+      setActionMsg({ order: order.orderNumber, kind: "err", text: reason instanceof Error ? reason.message : tr("操作失败", "Action failed", "Error") });
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
   return <section className="customer-account-orders" aria-labelledby="customer-orders-title">
     <div className="customer-orders-head">
       <h2 id="customer-orders-title"><Package aria-hidden="true" />{tr("我的订单", "Your orders", "Tus pedidos")}</h2>
@@ -213,12 +382,14 @@ function CustomerOrdersSection({ orders, loading, error, locale, providers, onRe
     {!loading && !error && !orders.length && <p className="customer-orders-empty">{tr("暂无关联到此账户的订单。登录后提交的订单会自动显示在这里；游客订单仍可用订单号与邮箱查询。", "No orders linked to this account yet. Orders placed while signed in appear here automatically; guest orders remain searchable via order lookup.", "Aún no hay pedidos vinculados a esta cuenta. Los pedidos realizados tras iniciar sesión aparecerán aquí.")}</p>}
     {orders.map(order => {
       const cancelled = order.reviewStatus === "cancelled";
+      const refunded = order.paymentStatus === "refunded";
+      const claimableLines = (order.lines ?? []).filter((line) => line.claimableQuantity > 0);
       const total = new Intl.NumberFormat(locale === "zh" ? "zh-CN" : locale === "es" ? "es-ES" : "en-US", { style: "currency", currency: order.currency || "USD" }).format(order.amountCents / 100);
       return <article className="customer-order-card" key={order.orderNumber}>
         <div className="customer-order-top">
           <strong>{order.orderNumber}</strong>
-          <span className={`customer-order-badge ${cancelled ? "cancelled" : order.paymentStatus === "paid" ? "paid" : "pending"}`}>
-            {cancelled ? tr("已取消", "Cancelled", "Cancelado") : statusLabels[order.status]?.[idx] ?? order.status}
+          <span className={`customer-order-badge ${cancelled ? "cancelled" : refunded ? "cancelled" : order.paymentStatus === "paid" ? "paid" : "pending"}`}>
+            {cancelled ? tr("已取消", "Cancelled", "Cancelado") : refunded ? tr("已退款", "Refunded", "Reembolsado") : statusLabels[order.status]?.[idx] ?? order.status}
           </span>
         </div>
         <p className="customer-order-title">{order.productName}</p>
@@ -229,12 +400,47 @@ function CustomerOrdersSection({ orders, loading, error, locale, providers, onRe
             {s.trackingUrl && <a href={s.trackingUrl} target="_blank" rel="noopener noreferrer">{tr("查看物流", "Track parcel", "Seguir paquete")}</a>}
           </div>)}
         </div>}
+        {!!order.afterSales?.length && <div className="customer-order-aftersales">
+          {order.afterSales.map(c => <div key={c.id}>
+            <span>{c.kind === "return" ? tr("退货", "Return", "Devolución") : tr("退款", "Refund", "Reembolso")} · ${(c.amountCents / 100).toFixed(2)} USD</span>
+            <strong>{afterSaleStatusLabel(c.status)}{c.providerRefundId ? ` (${c.providerRefundId})` : ""}</strong>
+          </div>)}
+        </div>}
+        {actionMsg?.order === order.orderNumber && <p className={`customer-account-feedback ${actionMsg.kind === "ok" ? "success" : "error"}`} role="status">{actionMsg.text}</p>}
         <div className="customer-order-actions">
           {!cancelled && order.paymentStatus === "pending" && order.customerEmail && providers.map(provider => (
             <CheckoutPaymentButton key={provider + order.orderNumber} provider={provider} orderNumber={order.orderNumber} email={order.customerEmail} locale={locale} />
           ))}
           <a className="customer-account-secondary" href={`/track?order=${encodeURIComponent(order.orderNumber)}`}>{tr("订单详情", "Order details", "Ver pedido")}</a>
+          {!cancelled && order.paymentStatus === "pending" && (
+            confirmCancel === order.orderNumber
+              ? <button type="button" className="customer-account-danger" disabled={actionBusy} onClick={() => void cancelOrder(order.orderNumber)}>{tr("确认取消", "Confirm cancel", "Confirmar cancelación")}</button>
+              : <button type="button" className="customer-account-secondary" disabled={actionBusy} onClick={() => setConfirmCancel(order.orderNumber)}>{tr("取消订单", "Cancel order", "Cancelar pedido")}</button>
+          )}
+          {!cancelled && order.paymentStatus === "paid" && claimableLines.length > 0 && (
+            <button type="button" className="customer-account-secondary" disabled={actionBusy} onClick={() => { setOpenAfterSale(openAfterSale === order.orderNumber ? null : order.orderNumber); setAfterSaleReason(""); }}>
+              {tr("申请售后", "Request return / refund", "Solicitar devolución")}
+            </button>
+          )}
         </div>
+        {openAfterSale === order.orderNumber && claimableLines.length > 0 && (
+          <form className="customer-aftersale-form" onSubmit={(e) => void submitAfterSale(e, order)}>
+            <label>{tr("售后类型", "Request type", "Tipo")}
+              <select value={afterSaleKind} onChange={e => setAfterSaleKind(e.target.value as "return" | "refund")}>
+                <option value="return">{tr("退货退款", "Return & refund", "Devolución y reembolso")}</option>
+                <option value="refund">{tr("仅退款", "Refund only", "Solo reembolso")}</option>
+              </select>
+            </label>
+            <p className="customer-orders-empty">{tr("申请范围：", "Items included: ", "Artículos: ")}{claimableLines.map(l => `${l.name} × ${l.claimableQuantity}`).join("、")}</p>
+            <label>{tr("申请说明（至少 3 个字）", "Reason (min 3 characters)", "Motivo (mín. 3 caracteres)")}
+              <input required minLength={3} maxLength={500} value={afterSaleReason} onChange={e => setAfterSaleReason(e.target.value)} placeholder={tr("例如：商品破损或尺码不合", "e.g., Damaged item or wrong size", "Ej.: Artículo dañado")} />
+            </label>
+            <div className="customer-order-actions">
+              <button type="submit" className="customer-account-primary" disabled={actionBusy}>{actionBusy ? tr("提交中…", "Submitting…", "Enviando…") : tr("提交售后申请", "Submit request", "Enviar solicitud")}</button>
+              <button type="button" className="customer-account-secondary" onClick={() => setOpenAfterSale(null)}>{tr("关闭", "Close", "Cerrar")}</button>
+            </div>
+          </form>
+        )}
       </article>;
     })}
   </section>;
