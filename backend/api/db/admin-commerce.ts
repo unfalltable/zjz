@@ -5,8 +5,11 @@ import { destinations } from "@shared/catalog";
 import { shippingCountries, shippingMethods, shipsToCountry, type ShippingMethod } from "@shared/shipping";
 import { isSupplierProductUrl } from "@shared/shipping";
 import type { FulfillmentMode } from "@shared/ops-types";
-import type { AdminAfterSale, AdminAfterSalesPage, AdminOrderDetail, AdminOrderLine, AdminOrderSummary, AdminOrdersPage, AdminShipment, CreateAfterSaleInput, CreateShipmentInput, OperationResult, ShipmentLineInput, UpdateAfterSaleInput, UpdateShipmentInput } from "@shared/admin-commerce";
-import { sendOrderPaidEmail, sendOrderShippedEmail } from "@backend/services/order-email";
+import type { AdminAfterSale, AdminAfterSalesPage, AdminOrderDetail, AdminOrderLine, AdminOrderSummary, AdminOrdersPage, AdminOverviewStats, AdminShipment, CreateAfterSaleInput, CreateShipmentInput, OperationResult, ShipmentLineInput, UpdateAfterSaleInput, UpdateShipmentInput } from "@shared/admin-commerce";
+import { HttpError } from "@backend/http/json";
+import { sendOrderPaidEmail, sendOrderRefundedEmail, sendOrderShippedEmail } from "@backend/services/order-email";
+import { refundWaffoOrder, waffoConfigured } from "@backend/services/waffo-live";
+import { refundStripeSession, stripeLiveConfigured } from "@backend/services/stripe-live";
 
 type Statement = ReturnType<ReturnType<typeof getD1>["prepare"]>;
 type RawOrder = AdminOrderSummary & { id: string; source: string; lineItemsJson: string | null; phone: string | null; postalCode: string | null; shippingAddress: string | null; deliveryMethod: string | null; shippingCents: number; fulfillmentMode: FulfillmentMode; reviewNote: string | null };
@@ -23,7 +26,8 @@ const shipmentColumns = `s.id,s.order_id AS orderId,o.order_number AS orderNumbe
   s.carrier_code AS carrierCode,s.tracking_number AS trackingNumber,s.tracking_url AS trackingUrl,s.lines_json AS linesJson,
   s.status,s.note,s.version,s.created_at AS createdAt,s.updated_at AS updatedAt`;
 const afterSaleColumns = `a.id,a.order_id AS orderId,o.order_number AS orderNumber,a.kind,a.reason,a.lines_json AS linesJson,
-  a.amount_cents AS amountCents,a.status,a.restocked,a.note,a.version,a.created_at AS createdAt,a.updated_at AS updatedAt`;
+  a.amount_cents AS amountCents,a.status,a.restocked,a.note,a.provider_refund_id AS providerRefundId,
+  a.refund_provider AS refundProvider,a.refunded_at AS refundedAt,a.version,a.created_at AS createdAt,a.updated_at AS updatedAt`;
 const modes = new Set(["marketplace", "self", "supplier"]);
 const ok = (message?: string): OperationResult => ({ ok: true, message });
 const fail = (code: string, message: string): OperationResult => ({ ok: false, code, message });
@@ -66,6 +70,52 @@ async function readProducts(ownerId: string, lines: ShipmentLineInput[]): Promis
 }
 async function readCases(ownerId: string, orderId: string): Promise<RawAfterSale[]> {
   return (await getD1().prepare(`SELECT ${afterSaleColumns} FROM after_sales a JOIN orders o ON o.id=a.order_id AND o.owner_id=a.owner_id WHERE a.owner_id=? AND a.order_id=?`).bind(ownerId, orderId).all<RawAfterSale>()).results;
+}
+
+export async function getAdminOverviewStats(ownerId: string): Promise<AdminOverviewStats> {
+  const db = getD1();
+  const [orderStats, refundStats, productStats] = await Promise.all([
+    db.prepare(`SELECT
+        COUNT(*) AS totalOrders,
+        COALESCE(SUM(CASE WHEN payment_status='paid' THEN 1 ELSE 0 END), 0) AS paidOrders,
+        COALESCE(SUM(CASE WHEN payment_status='pending' AND review_status!='cancelled' THEN 1 ELSE 0 END), 0) AS pendingOrders,
+        COALESCE(SUM(CASE WHEN payment_status='paid' AND review_status='unreviewed' THEN 1 ELSE 0 END), 0) AS unreviewedPaidOrders,
+        COALESCE(SUM(CASE WHEN payment_status='paid' THEN amount_cents ELSE 0 END), 0) AS paidRevenueCents
+      FROM orders WHERE owner_id=?`).bind(ownerId).first<{
+        totalOrders: number; paidOrders: number; pendingOrders: number; unreviewedPaidOrders: number; paidRevenueCents: number;
+      }>(),
+    db.prepare(`SELECT COUNT(*) AS pendingRefundCases FROM after_sales WHERE owner_id=? AND status='refund_pending'`)
+      .bind(ownerId).first<{ pendingRefundCases: number }>(),
+    db.prepare(`SELECT
+        COALESCE(SUM(CASE WHEN p.status='active' AND NOT EXISTS(SELECT 1 FROM products c WHERE c.owner_id=p.owner_id AND c.product_group_id=p.id) THEN 1 ELSE 0 END), 0) AS activeProducts,
+        COALESCE(SUM(CASE WHEN p.status='active' AND NOT EXISTS(SELECT 1 FROM products c WHERE c.owner_id=p.owner_id AND c.product_group_id=p.id) AND (p.stock - p.reserved) <= 5 THEN 1 ELSE 0 END), 0) AS lowStockProducts
+      FROM products p WHERE p.owner_id=?`).bind(ownerId).first<{ activeProducts: number; lowStockProducts: number }>(),
+  ]);
+  return {
+    totalOrders: Number(orderStats?.totalOrders ?? 0),
+    paidOrders: Number(orderStats?.paidOrders ?? 0),
+    pendingOrders: Number(orderStats?.pendingOrders ?? 0),
+    unreviewedPaidOrders: Number(orderStats?.unreviewedPaidOrders ?? 0),
+    paidRevenueCents: Number(orderStats?.paidRevenueCents ?? 0),
+    pendingRefundCases: Number(refundStats?.pendingRefundCases ?? 0),
+    activeProducts: Number(productStats?.activeProducts ?? 0),
+    lowStockProducts: Number(productStats?.lowStockProducts ?? 0),
+  };
+}
+
+export async function listAdminOrdersForExport(
+  ownerId: string,
+  query = "",
+  review: "all" | "unreviewed" | "confirmed" | "cancelled" = "all",
+  limit = 5000,
+) {
+  const safeLimit = Math.max(1, Math.min(5000, Math.floor(limit)));
+  const pattern = searchPattern(query);
+  const where = `owner_id=? AND (order_number LIKE ? ESCAPE '\\' OR customer_name LIKE ? ESCAPE '\\' OR customer_email LIKE ? ESCAPE '\\' OR product_name LIKE ? ESCAPE '\\' OR review_status LIKE ? ESCAPE '\\' OR payment_status LIKE ? ESCAPE '\\' OR status LIKE ? ESCAPE '\\')${review === "all" ? "" : " AND review_status=?"}`;
+  const args: unknown[] = [ownerId, pattern, pattern, pattern, pattern, pattern, pattern, pattern];
+  if (review !== "all") args.push(review);
+  const result = await getD1().prepare(`SELECT ${orderColumns} FROM orders WHERE ${where} ORDER BY created_at DESC,id DESC LIMIT ?`).bind(...args, safeLimit).all<RawOrder>();
+  return result.results;
 }
 
 export async function getAdminOrders(ownerId: string, query = "", page = 1, review: "all" | "unreviewed" | "confirmed" | "cancelled" = "all"): Promise<AdminOrdersPage> {
@@ -289,14 +339,49 @@ export async function createAfterSale(ownerId: string, number: string, expectedV
 }
 
 export async function updateAfterSale(ownerId: string, id: string, expectedVersion: number, input: UpdateAfterSaleInput): Promise<OperationResult> {
-  if (!validVersion(expectedVersion) || !input || !["approve", "reject", "receive", "queue_refund", "close"].includes(input.action) || !text(input.note, 1000, true) || (input.restock !== undefined && typeof input.restock !== "boolean") || (input.restock && input.action !== "receive")) return invalid();
+  if (input?.action === "execute_refund") {
+    return executeAfterSaleRefund(ownerId, id, expectedVersion, input.note);
+  }
+  if (!validVersion(expectedVersion) || !input || !["approve", "reject", "receive", "queue_refund", "close", "record_refund"].includes(input.action) || !text(input.note, 1000, true) || (input.restock !== undefined && typeof input.restock !== "boolean") || (input.restock && input.action !== "receive")) return invalid();
   const row = await getD1().prepare(`SELECT ${afterSaleColumns} FROM after_sales a JOIN orders o ON o.id=a.order_id AND o.owner_id=a.owner_id WHERE a.owner_id=? AND a.id=?`).bind(ownerId, id).first<RawAfterSale>();
   if (!row) return fail("not_found", "After-sale case not found."); if (row.version !== expectedVersion) return conflict();
   const order = await readOrder(ownerId, row.orderNumber); if (!order) return fail("not_found", "Order not found.");
+  if (input.action === "record_refund") {
+    if (row.status !== "refund_pending") return fail("invalid_transition", "Only refund-pending cases can record an external refund reference.");
+    if (row.providerRefundId) return fail("already_refunded", "A refund reference has already been recorded for this case.");
+    if (!text(input.providerRefundId, 120, true) || input.providerRefundId.trim().length < 4) {
+      return fail("invalid_input", "Provide the provider refund reference ID (at least 4 characters).");
+    }
+    const refundRef = input.providerRefundId.trim();
+    const now = new Date().toISOString();
+    const guards = [
+      orderGuard(ownerId, order),
+      { sql: `EXISTS(SELECT 1 FROM after_sales WHERE owner_id=? AND id=? AND version=? AND status='refund_pending' AND provider_refund_id IS NULL)`, values: [ownerId, id, row.version] },
+    ];
+    const statements: Statement[] = [
+      getD1().prepare(`UPDATE after_sales SET status='closed',note=?,provider_refund_id=?,refund_provider='external',refunded_at=?,version=version+1,updated_at=? WHERE owner_id=? AND id=? AND version=?`)
+        .bind(input.note.trim(), refundRef, now, now, ownerId, id, row.version),
+      getD1().prepare(`UPDATE orders SET
+        payment_status=CASE WHEN payment_status='paid' AND amount_cents>0 AND (
+          SELECT COALESCE(SUM(amount_cents),0) FROM after_sales WHERE owner_id=? AND order_id=? AND status='closed' AND provider_refund_id IS NOT NULL
+        )>=amount_cents THEN 'refunded' ELSE payment_status END,
+        version=version+1,updated_at=? WHERE owner_id=? AND id=? AND version=?`)
+        .bind(ownerId, order.id, now, ownerId, order.id, order.version),
+    ];
+    const result = await atomic(ownerId, order, "after_sale_record_refund", input.note.trim(),
+      { caseId: id, from: row.status, to: "closed", restocked: false, refundExecuted: true, refundProvider: "external", providerRefundId: refundRef, amountCents: row.amountCents },
+      guards, statements);
+    if (result.ok && order.customerEmail && row.amountCents > 0) {
+      void sendOrderRefundedEmail({
+        to: order.customerEmail, orderNumber: order.orderNumber, productName: order.productName,
+        amountCents: row.amountCents, currency: order.currency, refundReference: refundRef,
+      });
+    }
+    return result;
+  }
   const target = { approve: "approved", reject: "rejected", receive: "received", queue_refund: "refund_pending", close: "closed" } as const;
   const allowed = input.action === "approve" ? row.status === "requested" : input.action === "reject" ? row.status === "requested" : input.action === "receive" ? row.kind === "return" && row.status === "approved" : input.action === "queue_refund" ? (row.kind === "refund" && row.status === "approved") || (row.kind === "return" && row.status === "received") : row.status === "received" && row.amountCents === 0;
-  // A refund queue can never be "closed" as proof of payment. Refund integration is
-  // suspended, so refund_pending remains explicit until a future verified payment callback.
+  // Plain "close" can never bypass refund settlement on a refund_pending case.
   if (!allowed) return fail("invalid_transition", row.status === "refund_pending" && input.action === "close" ? "Refund execution is disabled. Keep this case in the pending-refund queue; do not mark it completed." : "This action is not allowed for the current case state.");
   const now = new Date().toISOString(); const guards = [orderGuard(ownerId, order), { sql: `EXISTS(SELECT 1 FROM after_sales WHERE owner_id=? AND id=? AND version=? AND status=? AND restocked=?)`, values: [ownerId, id, row.version, row.status, row.restocked] }]; const statements: Statement[] = [];
   if (input.action === "receive" && input.restock) {
@@ -313,6 +398,109 @@ export async function updateAfterSale(ownerId: string, id: string, expectedVersi
   statements.push(getD1().prepare(`UPDATE after_sales SET status=?,note=?,restocked=CASE WHEN ?=1 THEN 1 ELSE restocked END,version=version+1,updated_at=? WHERE owner_id=? AND id=? AND version=?`).bind(target[input.action], input.note.trim(), input.action === "receive" && input.restock ? 1 : 0, now, ownerId, id, row.version));
   statements.push(advanceOrder(ownerId, order, now));
   return atomic(ownerId, order, `after_sale_${input.action}`, input.note.trim(), { caseId: id, from: row.status, to: target[input.action], restocked: Boolean(input.restock), refundExecuted: false, paymentStatusUnchanged: true }, guards, statements);
+}
+
+export async function executeAfterSaleRefund(ownerId: string, id: string, expectedVersion: number, note: string): Promise<OperationResult> {
+  if (!validVersion(expectedVersion) || !text(note, 1000, true)) return invalid();
+  const row = await getD1().prepare(`SELECT ${afterSaleColumns} FROM after_sales a JOIN orders o ON o.id=a.order_id AND o.owner_id=a.owner_id WHERE a.owner_id=? AND a.id=?`).bind(ownerId, id).first<RawAfterSale>();
+  if (!row) return fail("not_found", "After-sale case not found.");
+  if (row.version !== expectedVersion) return conflict();
+  if (row.status !== "refund_pending") return fail("invalid_transition", "Only refund-pending cases can execute a provider refund.");
+  if (row.providerRefundId) return fail("already_refunded", "A refund has already been recorded for this case.");
+  if (row.amountCents <= 0) return fail("invalid_input", "Refund amount must be positive.");
+  const order = await readOrder(ownerId, row.orderNumber);
+  if (!order) return fail("not_found", "Order not found.");
+  if (order.paymentStatus !== "paid") return fail("payment_ineligible", "Only paid orders can be refunded through the payment provider.");
+
+  const paidLink = await getD1().prepare(`SELECT ${stripeColumns} FROM stripe_checkout_attempts a
+    JOIN orders o ON o.owner_id=a.owner_id AND o.id=a.order_id
+    WHERE a.owner_id=? AND a.order_id=? AND a.state='paid' AND a.session_id IS NOT NULL
+    ORDER BY a.created_at DESC LIMIT 1`).bind(ownerId, order.id).first<StripeOrderLink>();
+  if (!paidLink?.sessionId) {
+    return fail("payment_reference_missing", "未找到该订单的在线支付流水，请在原收款渠道退款后使用「登记外部退款并结案」。");
+  }
+  const provider = checkoutProvider(paidLink);
+  const configured = provider === "waffo" ? waffoConfigured() : stripeLiveConfigured();
+  if (!configured) {
+    return fail("provider_unconfigured", "当前管理服务未配置该渠道正式支付密钥，请在支付商后台退款后使用「登记外部退款并结案」。");
+  }
+
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`miova-refund:${ownerId}:${row.id}`));
+  const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const refundRequestId = "r" + hex.slice(0, 31);
+
+  let refund: { refundId: string; status: string };
+  try {
+    refund = provider === "waffo"
+      ? await refundWaffoOrder({ acquiringOrderId: paidLink.sessionId, refundRequestId, amountCents: row.amountCents, reason: note })
+      : await refundStripeSession({ sessionId: paidLink.sessionId, refundRequestId, amountCents: row.amountCents, reason: note });
+  } catch (error) {
+    return fail("refund_provider_error", error instanceof HttpError ? error.message : "支付渠道退款接口调用失败，请核对渠道后台状态后重试。");
+  }
+
+  const now = new Date().toISOString();
+  const guards = [
+    orderGuard(ownerId, order),
+    { sql: `EXISTS(SELECT 1 FROM after_sales WHERE owner_id=? AND id=? AND version=? AND status='refund_pending' AND provider_refund_id IS NULL)`, values: [ownerId, id, row.version] },
+  ];
+  const statements: Statement[] = [
+    getD1().prepare(`UPDATE after_sales SET status='closed',note=?,provider_refund_id=?,refund_provider=?,refunded_at=?,version=version+1,updated_at=? WHERE owner_id=? AND id=? AND version=?`)
+      .bind(note.trim(), refund.refundId, provider, now, now, ownerId, id, row.version),
+    getD1().prepare(`UPDATE orders SET
+      payment_status=CASE WHEN payment_status='paid' AND amount_cents>0 AND (
+        SELECT COALESCE(SUM(amount_cents),0) FROM after_sales WHERE owner_id=? AND order_id=? AND status='closed' AND provider_refund_id IS NOT NULL
+      )>=amount_cents THEN 'refunded' ELSE payment_status END,
+      version=version+1,updated_at=? WHERE owner_id=? AND id=? AND version=?`)
+      .bind(ownerId, order.id, now, ownerId, order.id, order.version),
+  ];
+  const result = await atomic(ownerId, order, "after_sale_execute_refund", note.trim(),
+    { caseId: id, from: row.status, to: "closed", restocked: false, refundExecuted: true, refundProvider: provider, providerRefundId: refund.refundId, providerStatus: refund.status, amountCents: row.amountCents },
+    guards, statements);
+  if (result.ok && order.customerEmail) {
+    void sendOrderRefundedEmail({
+      to: order.customerEmail, orderNumber: order.orderNumber, productName: order.productName,
+      amountCents: row.amountCents, currency: order.currency, refundReference: refund.refundId,
+    });
+  }
+  return result;
+}
+
+export async function cancelCustomerUnpaidOrder(ownerId: string, customerUserId: string, orderNumber: string, reason = ""): Promise<OperationResult> {
+  if (!text(customerUserId, 128, true) || !text(orderNumber, 32, true) || !text(reason, 500)) return invalid();
+  const order = await getD1().prepare(`SELECT ${orderColumns}, customer_user_id AS customerUserId FROM orders WHERE owner_id=? AND order_number=? AND customer_user_id=?`)
+    .bind(ownerId, orderNumber.trim().toUpperCase(), customerUserId.trim()).first<RawOrder & { customerUserId: string | null }>();
+  if (!order) return fail("not_found", "Order not found.");
+  if (order.reviewStatus === "cancelled") return ok("Order is already cancelled.");
+  if (order.paymentStatus !== "pending") return fail("payment_already_settled", "Paid orders cannot be cancelled directly. Submit an after-sale request instead.");
+  const openCheckout = await getD1().prepare(`SELECT 1 FROM stripe_checkout_attempts WHERE owner_id=? AND order_id=? AND state='open'`)
+    .bind(ownerId, order.id).first();
+  if (openCheckout) return fail("payment_in_progress", "There is an active payment session for this order. Wait for it to finish or expire before cancelling.");
+  const shipped = await getD1().prepare(`SELECT 1 FROM shipments WHERE owner_id=? AND order_id=?`).bind(ownerId, order.id).first();
+  if (shipped) return fail("already_shipped", "Dispatched orders cannot be cancelled.");
+  const reserved = await getD1().prepare(`SELECT 1 FROM order_reservations WHERE owner_id=? AND order_id=? AND remaining>0`).bind(ownerId, order.id).first();
+  if (reserved) return fail("payment_in_progress", "Stock is temporarily held for an active checkout session.");
+
+  const now = new Date().toISOString();
+  const note = reason.trim() ? `Buyer cancelled: ${reason.trim()}` : "Buyer cancelled unpaid order";
+  const guards = [
+    orderGuard(ownerId, order, "payment_status='pending' AND review_status!='cancelled'"),
+    { sql: `NOT EXISTS(SELECT 1 FROM stripe_checkout_attempts WHERE owner_id=? AND order_id=? AND state='open')`, values: [ownerId, order.id] },
+    { sql: `NOT EXISTS(SELECT 1 FROM shipments WHERE owner_id=? AND order_id=?)`, values: [ownerId, order.id] },
+    { sql: `NOT EXISTS(SELECT 1 FROM order_reservations WHERE owner_id=? AND order_id=? AND remaining>0)`, values: [ownerId, order.id] },
+  ];
+  const statements = [
+    getD1().prepare(`UPDATE orders SET review_status='cancelled',review_note=?,version=version+1,updated_at=? WHERE owner_id=? AND id=? AND version=?`)
+      .bind(note, now, ownerId, order.id, order.version),
+  ];
+  return atomic(ownerId, order, "customer_order_cancelled", note, { customerUserId: customerUserId.trim(), refundExecuted: false }, guards, statements);
+}
+
+export async function createCustomerAfterSale(ownerId: string, customerUserId: string, orderNumber: string, input: CreateAfterSaleInput): Promise<OperationResult> {
+  if (!text(customerUserId, 128, true) || !text(orderNumber, 32, true)) return invalid();
+  const order = await getD1().prepare(`SELECT id, order_number AS orderNumber, version FROM orders WHERE owner_id=? AND order_number=? AND customer_user_id=?`)
+    .bind(ownerId, orderNumber.trim().toUpperCase(), customerUserId.trim()).first<{ id: string; orderNumber: string; version: number }>();
+  if (!order) return fail("not_found", "Order not found.");
+  return createAfterSale(ownerId, order.orderNumber, order.version, input);
 }
 
 export type StripeOrderLink = {

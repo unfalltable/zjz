@@ -17,6 +17,10 @@ export type PaymentWorkspace = {
   version: number;
   settings: PaymentSettings;
   returnOriginReady: boolean;
+  liveStatus?: {
+    waffo: { available: boolean };
+    stripe: { available: boolean };
+  };
   providers: Record<PaymentProviderId, {
     configured: boolean;
     test: { state: SandboxState; updatedAt: string } | null;

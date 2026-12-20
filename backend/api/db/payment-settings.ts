@@ -3,8 +3,57 @@ import { z } from "zod";
 import { getD1 } from "./index";
 import { HttpError } from "@backend/http/json";
 import { runSandbox, sandboxConfigured, sandboxReturnOrigin, SandboxProviderError } from "@backend/services/payment-sandbox";
+import { stripeCheckoutAvailable, waffoCheckoutAvailable } from "@backend/services/stripe-order-payment";
 import { merchantTypes, onboardingStages, paymentProviders,
   type PaymentProviderId, type PaymentSettings, type PaymentWorkspace, type SandboxState } from "@shared/payment-settings";
+
+const runtime = env as unknown as Record<string, string | undefined>;
+function loopbackWebOrigin() {
+  try {
+    const url = new URL(runtime.WEB_INTERNAL_URL?.trim() || "http://127.0.0.1:3100");
+    if (url.protocol === "http:" && ["127.0.0.1", "[::1]"].includes(url.hostname) &&
+        !url.username && !url.password && url.pathname === "/" && !url.search && !url.hash) {
+      return url.origin;
+    }
+  } catch { /* Require strict loopback URL for admin-to-web readiness check. */ }
+  return null;
+}
+
+async function probeWebProvider(origin: string, provider: "waffo" | "stripe") {
+  try {
+    const response = await fetch(`${origin}/api/v1/payments/${provider}`, {
+      method: "GET",
+      redirect: "error",
+      signal: AbortSignal.timeout(2_500),
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      return false;
+    }
+    const body = await response.json() as { available?: unknown };
+    return body?.available === true;
+  } catch {
+    return false;
+  }
+}
+
+async function resolveLiveStatus(ownerId: string): Promise<NonNullable<PaymentWorkspace["liveStatus"]>> {
+  const [localWaffo, localStripe] = await Promise.all([
+    waffoCheckoutAvailable(ownerId),
+    stripeCheckoutAvailable(ownerId),
+  ]);
+  if (runtime.MIOVA_RUNTIME === "node" && runtime.APP_SURFACE === "admin") {
+    const webOrigin = loopbackWebOrigin();
+    if (webOrigin) {
+      const [webWaffo, webStripe] = await Promise.all([
+        localWaffo ? Promise.resolve(true) : probeWebProvider(webOrigin, "waffo"),
+        localStripe ? Promise.resolve(true) : probeWebProvider(webOrigin, "stripe"),
+      ]);
+      return { waffo: { available: webWaffo }, stripe: { available: webStripe } };
+    }
+  }
+  return { waffo: { available: localWaffo }, stripe: { available: localStripe } };
+}
 
 const channel = z.object({ sandboxEnabled: z.boolean(), onboarding: z.enum(onboardingStages) }).strict();
 const settingsSchema = z.object({
@@ -44,9 +93,10 @@ async function readTest(ownerId: string, provider: PaymentProviderId) {
 }
 
 export async function getPaymentWorkspace(ownerId: string): Promise<PaymentWorkspace> {
-  const [settings, tests] = await Promise.all([
+  const [settings, tests, liveStatus] = await Promise.all([
     readSettings(ownerId),
     getD1().prepare(`SELECT ${testColumns} FROM payment_sandbox_tests WHERE owner_id=?`).bind(ownerId).all<TestRow>(),
+    resolveLiveStatus(ownerId),
   ]);
   const providers = {} as PaymentWorkspace["providers"];
   for (const provider of paymentProviders) {
@@ -56,7 +106,7 @@ export async function getPaymentWorkspace(ownerId: string): Promise<PaymentWorks
       test: test ? { state: test.state, updatedAt: test.updatedAt } : null,
     };
   }
-  return { ...settings, returnOriginReady: Boolean(sandboxReturnOrigin()), providers };
+  return { ...settings, returnOriginReady: Boolean(sandboxReturnOrigin()), providers, liveStatus };
 }
 
 function requireWritable() {

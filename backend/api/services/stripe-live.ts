@@ -132,3 +132,34 @@ export async function readStripeEvent(request: Request) {
       typeof object.client_reference_id !== "string" || !/^[a-f0-9-]{36}$/i.test(object.client_reference_id)) return null;
   return { reference: object.client_reference_id as string, sessionId: object.id as string };
 }
+
+export async function refundStripeSession(input: {
+  sessionId: string; refundRequestId: string; amountCents: number; reason: string;
+}): Promise<{ refundId: string; status: string }> {
+  if (!sessionId.test(input.sessionId) || !Number.isSafeInteger(input.amountCents) || input.amountCents < 1) {
+    throw new HttpError(400, "Invalid Stripe refund input.");
+  }
+  const session = await stripeRequest(`${sessions}/${input.sessionId}`);
+  const intent = typeof session.payment_intent === "string" ? session.payment_intent : "";
+  if (session.livemode !== true || !/^pi_[A-Za-z0-9_]+$/.test(intent)) {
+    return invalidSession();
+  }
+  const body = new URLSearchParams({
+    payment_intent: intent,
+    amount: String(input.amountCents),
+    reason: "requested_by_customer",
+    "metadata[miova_refund_request_id]": input.refundRequestId,
+    "metadata[miova_refund_reason]": input.reason.trim().slice(0, 200),
+  });
+  const refund = await stripeRequest("https://api.stripe.com/v1/refunds", {
+    method: "POST",
+    body,
+    headers: { "Content-Type": "application/x-www-form-urlencoded", "Idempotency-Key": input.refundRequestId },
+  });
+  const refundId = typeof refund.id === "string" ? refund.id : "";
+  const status = typeof refund.status === "string" ? refund.status : "";
+  if (!/^re_[A-Za-z0-9_]+$/.test(refundId) || !["succeeded", "pending"].includes(status)) {
+    return invalidSession();
+  }
+  return { refundId, status };
+}

@@ -116,3 +116,35 @@ export async function handleWaffoNotification(request: Request, reconcile: (refe
   const ack = handler.buildSuccessResponse();
   return new Response(ack.body, { headers: { "X-SIGNATURE": ack.signature, "Content-Type": "application/json", "Cache-Control": "no-store" } });
 }
+
+export async function refundWaffoOrder(input: {
+  acquiringOrderId: string; refundRequestId: string; amountCents: number; reason: string;
+}): Promise<{ refundId: string; status: string }> {
+  const { client, origin } = config();
+  if (!input.acquiringOrderId || !/^r[a-f0-9]{31}$/.test(input.refundRequestId) ||
+      !Number.isSafeInteger(input.amountCents) || input.amountCents < 1 || input.amountCents > 99_999_999) {
+    throw new HttpError(400, "Invalid Waffo refund input.");
+  }
+  try {
+    const response = await client.order().refund({
+      refundRequestId: input.refundRequestId,
+      acquiringOrderId: input.acquiringOrderId,
+      merchantRefundOrderId: input.refundRequestId,
+      refundAmount: (input.amountCents / 100).toFixed(2),
+      refundReason: input.reason.trim().slice(0, 200) || "Merchant approved refund",
+      requestedAt: new Date().toISOString(),
+      refundNotifyUrl: origin + "/api/v1/payments/waffo/webhook",
+    });
+    if (!response.isSuccess()) throw invalid();
+    const data = response.getData();
+    const status = data?.refundStatus ?? "";
+    const refundId = data?.acquiringRefundOrderId || data?.refundRequestId || input.refundRequestId;
+    if (!data || !["ORDER_FULLY_REFUNDED", "ORDER_PARTIALLY_REFUNDED", "REFUND_IN_PROGRESS"].includes(status)) {
+      throw invalid();
+    }
+    return { refundId: String(refundId), status };
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    throw invalid();
+  }
+}

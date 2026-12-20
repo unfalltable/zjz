@@ -138,3 +138,26 @@ export async function sendOrderShippedEmail(input: {
   ].filter((line, index, all) => line !== "" || (index > 0 && all[index - 1] !== ""));
   return sendResendText(input.to, `${brandName} Order ${number} shipped / 订单已发货`, lines.join("\n"));
 }
+
+export async function sendOrderRefundedEmail(input: {
+  to: string; orderNumber: string; productName: string; amountCents: number; currency?: string; refundReference: string;
+}): Promise<boolean> {
+  const number = cleanLine(input.orderNumber, 32);
+  const items = cleanLine(input.productName, 160);
+  const total = formatMoney(input.amountCents, input.currency);
+  const ref = cleanLine(input.refundReference, 100);
+  const origin = storefrontOrigin();
+  const trackUrl = origin ? `${origin}/track?order=${encodeURIComponent(number)}` : "";
+  const lines = [
+    `A refund of ${total} has been processed for your ${brandName} order ${number}.`,
+    `Items: ${items}`,
+    `Refund reference: ${ref}`,
+    trackUrl ? `Order details: ${trackUrl}` : "",
+    "",
+    `你的 ${brandName} 订单 ${number} 已处理退款 ${total}，款项将按原支付渠道退回。`,
+    `商品：${items}`,
+    `退款流水号：${ref}`,
+    trackUrl ? `查看订单详情：${trackUrl}` : "",
+  ].filter((line, index, all) => line !== "" || (index > 0 && all[index - 1] !== ""));
+  return sendResendText(input.to, `${brandName} Refund processed for ${number} / 退款已处理`, lines.join("\n"));
+}

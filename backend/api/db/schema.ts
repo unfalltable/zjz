@@ -130,6 +130,7 @@ export const afterSales = sqliteTable("after_sales", {
   id: text("id").primaryKey(), ownerId: text("owner_id").notNull(), orderId: text("order_id").notNull().references(() => orders.id),
   kind: text("kind").notNull(), reason: text("reason").notNull(), linesJson: text("lines_json").notNull(), amountCents: integer("amount_cents").notNull(),
   status: text("status").notNull(), restocked: integer("restocked", { mode: "boolean" }).notNull().default(false), note: text("note"),
+  providerRefundId: text("provider_refund_id"), refundProvider: text("refund_provider"), refundedAt: text("refunded_at"),
   version: integer("version").notNull().default(0), createdAt: text("created_at").notNull(), updatedAt: text("updated_at").notNull(),
 }, (table) => [index("idx_after_sales_owner_order").on(table.ownerId, table.orderId)]);
 
@@ -263,4 +264,21 @@ export const stripeCheckoutAttempts = sqliteTable("stripe_checkout_attempts", {
     .where(sql`${table.state} IN ('creating','open')`),
   check("stripe_checkout_amount", sql`${table.amountCents} BETWEEN 50 AND 99999999`),
   check("stripe_checkout_state", sql`${table.state} IN ('creating','open','paid','expired')`),
+]);
+
+export const customerAddresses = sqliteTable("customer_addresses", {
+  ownerId: text("owner_id").notNull(),
+  customerUserId: text("customer_user_id").notNull(),
+  firstName: text("first_name").notNull(),
+  lastName: text("last_name").notNull(),
+  destination: text("destination").notNull(),
+  address: text("address").notNull(),
+  apartment: text("apartment").notNull().default(""),
+  city: text("city").notNull(),
+  region: text("region").notNull().default(""),
+  postal: text("postal").notNull(),
+  phone: text("phone").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.ownerId, table.customerUserId] }),
 ]);

@@ -71,6 +71,13 @@
       "when": 1797741256049,
       "tag": "0009_customer_order_links",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1797784836501,
+      "tag": "0010_customer_addresses_and_refunds",
+      "breakpoints": true
     }
   ]
 }

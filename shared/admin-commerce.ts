@@ -10,8 +10,12 @@ export type UpdateShipmentInput = { status: ShipmentStatus; note: string; tracki
 export type AdminShipment = { id: string; orderNumber: string; fulfillmentMode: FulfillmentMode; carrierCode: string; trackingNumber: string; trackingUrl: string | null; status: ShipmentStatus; lines: ShipmentLineInput[]; note: string | null; version: number; createdAt: string; updatedAt: string };
 export type AfterSaleStatus = "requested" | "approved" | "rejected" | "received" | "refund_pending" | "closed";
 export type CreateAfterSaleInput = { kind: "return" | "refund"; reason: string; lines: ShipmentLineInput[]; amountCents: number };
-export type UpdateAfterSaleInput = { action: "approve" | "reject" | "receive" | "queue_refund" | "close"; note: string; restock?: boolean };
-export type AdminAfterSale = { id: string; orderNumber: string; kind: "return" | "refund"; reason: string; lines: ShipmentLineInput[]; amountCents: number; status: AfterSaleStatus; restocked: boolean; note: string | null; version: number; createdAt: string; updatedAt: string };
+export type UpdateAfterSaleInput = { action: "approve" | "reject" | "receive" | "queue_refund" | "close" | "record_refund" | "execute_refund"; note: string; restock?: boolean; providerRefundId?: string };
+export type AdminAfterSale = { id: string; orderNumber: string; kind: "return" | "refund"; reason: string; lines: ShipmentLineInput[]; amountCents: number; status: AfterSaleStatus; restocked: boolean; note: string | null; providerRefundId?: string | null; refundProvider?: string | null; refundedAt?: string | null; version: number; createdAt: string; updatedAt: string };
+export type AdminOverviewStats = {
+  totalOrders: number; paidOrders: number; pendingOrders: number; unreviewedPaidOrders: number;
+  paidRevenueCents: number; pendingRefundCases: number; activeProducts: number; lowStockProducts: number;
+};
 export type AdminOrderSummary = { orderNumber: string; customerName: string; customerEmail: string | null; destination: string; productName: string; amountCents: number; currency: string; paymentStatus: "pending" | "paid" | "failed" | "refunded"; status: string; reviewStatus: OrderReviewStatus; version: number; createdAt: string; updatedAt: string };
 export type AdminOrderAudit = { id: string; action: string; note: string | null; details: string | null; actorId: string; createdAt: string };
 export type AdminActiveCheckout = { id: string; provider: "waffo" | "stripe"; state: "creating" | "open"; expiresAt: number; createdAt: string };
