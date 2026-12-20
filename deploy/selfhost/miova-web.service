@@ -17,6 +17,7 @@ Environment=HOST=127.0.0.1
 Environment=PORT=3100
 EnvironmentFile=/etc/miova/web.env
 EnvironmentFile=-/run/miova/waffo.env
+EnvironmentFile=-/run/miova/resend.env
 ExecStart=/usr/bin/node /srv/miova/current/scripts/selfhost/start.mjs --surface web
 Restart=on-failure
 RestartSec=5

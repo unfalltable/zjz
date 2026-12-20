@@ -2,10 +2,13 @@ import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { findCheckoutReceipt } from "@backend/db/storefront";
 import { createPendingOrder } from "@backend/services/checkout";
+import { resolveCustomerSession } from "./customer-account";
 import { errorResponse, HttpError, json, readJson } from "./json";
 export async function POST(request: Request) {
   try {
-    const result = await createPendingOrder(await readJson(request));
+    const origin = (() => { try { return new URL(request.url).origin; } catch { return null; } })();
+    const session = await resolveCustomerSession(request.headers.get("cookie"), { origin });
+    const result = await createPendingOrder(await readJson(request), { customerUserId: session?.userId ?? null });
     return json(result, result.ok ? 200 : result.status);
   } catch (error) { return errorResponse(error); }
 }

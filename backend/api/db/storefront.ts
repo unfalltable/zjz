@@ -28,6 +28,7 @@ export type PendingOrderInput = {
   amountCents: number;
   fulfillmentMode: FulfillmentMode;
   marketingOptIn: boolean;
+  customerUserId?: string | null;
 };
 
 export type StorefrontOrderReceipt = {
@@ -47,6 +48,7 @@ export type StorefrontOrderReceipt = {
   createdAt: string;
   updatedAt: string;
   inventoryReserved: false;
+  created?: boolean;
 };
 
 type StorefrontOrderRow = Omit<StorefrontOrderReceipt, "routeModes" | "inventoryReserved"> & {
@@ -78,8 +80,8 @@ export async function createPendingStorefrontOrder(
           amount_cents, currency, fulfillment_mode, status, progress,
           customer_email, phone, postal_code, shipping_address, line_items_json,
           delivery_method, shipping_cents, payment_status, source, idempotency_key,
-          marketing_opt_in, created_at, updated_at, request_fingerprint, version
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'USD', ?, 'payment_pending', 5, ?, ?, ?, ?, ?, ?, ?, 'pending', 'storefront', ?, ?, ?, ?, ?, 0)
+          marketing_opt_in, created_at, updated_at, request_fingerprint, version, customer_user_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'USD', ?, 'payment_pending', 5, ?, ?, ?, ?, ?, ?, ?, 'pending', 'storefront', ?, ?, ?, ?, ?, 0, ?)
         ON CONFLICT DO NOTHING`
       )
       .bind(
@@ -102,7 +104,8 @@ export async function createPendingStorefrontOrder(
         input.marketingOptIn ? 1 : 0,
         now,
         now,
-        input.requestFingerprint
+        input.requestFingerprint,
+        input.customerUserId ?? null
       );
     const results = await db.batch([insert, db.prepare(`INSERT INTO order_events
       (id, owner_id, order_id, event_type, from_status, to_status, actor_id, order_version, created_at)
@@ -128,6 +131,7 @@ export async function createPendingStorefrontOrder(
         createdAt: now,
         updatedAt: now,
         inventoryReserved: false,
+        created: true,
       };
     }
 
@@ -173,6 +177,42 @@ export async function trackStorefrontOrder(
     .first<StorefrontOrderRow>();
 
   return row ? toReceipt(row) : null;
+}
+
+export async function listCustomerStorefrontOrders(
+  ownerId: string,
+  customerUserId: string,
+  limit = 50
+): Promise<StorefrontOrderReceipt[]> {
+  if (!/^\d{1,20}$/.test(customerUserId)) return [];
+  const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+  const rows = await getD1()
+    .prepare(
+      `SELECT
+        order_number AS orderNumber,
+        customer_name AS customerName,
+        customer_email AS customerEmail,
+        destination,
+        product_name AS productName,
+        amount_cents AS amountCents,
+        currency,
+        delivery_method AS deliveryMethod,
+        fulfillment_mode AS fulfillmentMode,
+        payment_status AS paymentStatus,
+        status,
+        progress,
+        line_items_json AS lineItemsJson,
+        request_fingerprint AS requestFingerprint,
+        created_at AS createdAt,
+        updated_at AS updatedAt
+      FROM orders
+      WHERE owner_id = ? AND customer_user_id = ? AND source = 'storefront'
+      ORDER BY created_at DESC, id DESC
+      LIMIT ?`
+    )
+    .bind(ownerId, customerUserId, safeLimit)
+    .all<StorefrontOrderRow>();
+  return rows.results.map(toReceipt);
 }
 
 export async function findCheckoutReceipt(ownerId: string, idempotencyKey: string, email: string) {

@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const defaultDirectory = fileURLToPath(new URL("../../../sql/", import.meta.url));
-const reviewedTags = ["0000_sloppy_timeslip", "0001_silly_human_fly", "0002_commerce_foundation", "0003_admin_operations", "0004_shipping_settings", "0005_product_variants", "0006_logistics_integrations", "0007_payment_configuration", "0008_stripe_live_checkout"];
+const reviewedTags = ["0000_sloppy_timeslip", "0001_silly_human_fly", "0002_commerce_foundation", "0003_admin_operations", "0004_shipping_settings", "0005_product_variants", "0006_logistics_integrations", "0007_payment_configuration", "0008_stripe_live_checkout", "0009_customer_order_links"];
 
 function readOrdinaryFile(filename) {
   const stat = lstatSync(filename);

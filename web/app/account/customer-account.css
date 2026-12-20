@@ -41,8 +41,23 @@
 .customer-account-privacy svg { flex-shrink: 0; width: 17px; height: 17px; }
 .customer-account-facts { display: grid; grid-template-columns: 125px minmax(0, 1fr); gap: 12px; margin-bottom: 28px; font-size: 14px; }
 .customer-account-facts dt { color: #535971; } .customer-account-facts dd { margin: 0; overflow-wrap: anywhere; }
-.customer-account-avatar, .customer-account-security { margin-top: 28px; padding-top: 22px; border-top: 1px solid #dde0ea; }
-.customer-account-avatar h2 { font-size: 18px; margin: 0 0 16px; }
+.customer-account-avatar, .customer-account-security, .customer-account-orders { margin-top: 28px; padding-top: 22px; border-top: 1px solid #dde0ea; }
+.customer-account-avatar h2, .customer-account-orders h2 { font-size: 18px; margin: 0 0 16px; display: inline-flex; align-items: center; gap: 8px; }
+.customer-orders-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.customer-orders-head h2 { margin: 0; }
+.customer-orders-empty { font-size: 14px; color: #535971; margin: 0; }
+.customer-order-card { border: 1px solid #dde0ea; border-radius: 8px; padding: 16px; margin-top: 12px; background: #fafbfe; display: grid; gap: 8px; }
+.customer-order-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.customer-order-badge { font-size: 12px; font-weight: 650; padding: 3px 8px; border-radius: 999px; background: #fff7dc; color: #59400a; }
+.customer-order-badge.paid { background: #eaf7f1; color: #125b3e; }
+.customer-order-badge.cancelled { background: #f1f2f6; color: #535971; }
+.customer-order-title, .customer-order-meta { margin: 0; font-size: 14px; }
+.customer-order-meta { color: #535971; }
+.customer-order-shipments { font-size: 13px; display: grid; gap: 4px; padding-top: 6px; border-top: 1px dashed #dde0ea; }
+.customer-order-shipments > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+.customer-order-shipments a { color: #303bc0; text-decoration: underline; }
+.customer-order-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-top: 6px; }
+.customer-captcha img { cursor: pointer; }
 .customer-account-avatar img { border-radius: 50%; object-fit: cover; margin-bottom: 14px; }
 .customer-account-avatar input { max-width: 100%; min-height: 44px; font-weight: 400; }
 .customer-account-security summary { min-height: 44px; font-weight: 700; }

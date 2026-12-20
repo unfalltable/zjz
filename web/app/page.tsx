@@ -1,5 +1,6 @@
 "use client";
 
+import { brandChinese, brandEnglish, brandName } from "@shared/brand";
 import Image from "@/components/product-image";
 import { ProductVariantSelector, productOptionCopy } from "@/components/product-options";
 import { variantLabel } from "@shared/variants";
@@ -50,6 +51,7 @@ export default function Home() {
   const [productWindow, setProductWindow] = useState({ scope: "", limit: 24 });
   const [destination, setDestination] = useState<DestinationCode>("US");
   const [hydrated, setHydrated] = useState(false);
+  const [accountLabel, setAccountLabel] = useState<string | null>(null);
   const [bagNotice, setBagNotice] = useState<"recovered" | "bagUpdated" | "storageNotice" | null>(null);
   // Keep only an ID: quick view always reflects the latest catalogue price and stock.
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
@@ -120,6 +122,22 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/account/me", {
+      method: "POST", credentials: "same-origin", cache: "no-store",
+      headers: { "Content-Type": "application/json" }, body: "{}",
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+    }).then(async (res) => {
+      if (!res.ok) return;
+      const body = await res.json().catch(() => null) as { success?: boolean; data?: { nickname?: string; email?: string; phone?: string } } | null;
+      if (controller.signal.aborted || !body?.success || !body.data) return;
+      const label = (body.data.nickname || body.data.email || body.data.phone || "").trim();
+      if (label) setAccountLabel(label.length > 18 ? `${label.slice(0, 17)}…` : label);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
     if (!hydrated) return;
     if (!writeBrowserValue(CART_STORAGE_KEY, JSON.stringify(cart))) queueMicrotask(() => setBagNotice("storageNotice"));
     writeBrowserValue(FAVORITES_STORAGE_KEY, JSON.stringify(favorites));
@@ -140,7 +158,7 @@ export default function Home() {
     const controller = new AbortController();
     const tools: WebMCPTool[] = [
       {
-        name: "search_miova_catalog", description: "Search live MIOVA products by keyword, SKU and optional category.",
+        name: "search_miova_catalog", description: `Search live ${brandEnglish} products by keyword, SKU and optional category.`,
         inputSchema: { type: "object", properties: { query: { type: "string" }, category: { type: "string", enum: categoryOrder } }, required: ["query"] },
         annotations: { readOnlyHint: true, consequentialHint: false },
         execute: async (input) => {
@@ -152,7 +170,7 @@ export default function Home() {
         },
       },
       {
-        name: "add_product_to_bag", description: "Add an available MIOVA product to the shopping bag. No charge or reservation.",
+        name: "add_product_to_bag", description: `Add an available ${brandEnglish} product to the shopping bag. No charge or reservation.`,
         inputSchema: { type: "object", properties: { productId: { type: "string", enum: products.map((product) => product.id) } }, required: ["productId"] },
         annotations: { readOnlyHint: false, consequentialHint: false },
         execute: async (input) => {
@@ -183,10 +201,10 @@ export default function Home() {
       <div className="store-announcement"><strong>{t.announcement}</strong><a href="/track">{t.track}<ArrowRight aria-hidden="true" /></a></div>
       <header className="store-header" id="top">
         <div className="store-header-main">
-          <a className="brand store-brand" href="/" aria-label="MIOVA 妙物"><span className="brand-mark" aria-hidden="true">M</span><span>MIOVA<span className="market-brand-cn">妙物</span></span></a>
+          <a className="brand store-brand" href="/" aria-label={brandName}><span className="brand-mark" aria-hidden="true">M</span><span>{brandEnglish}<span className="market-brand-cn">{brandChinese}</span></span></a>
           {renderSearch()}
           <div className="store-actions">
-            <a className="store-account-link" href="/account" aria-label={locale === "zh" ? "我的账户" : locale === "es" ? "Mi cuenta" : "Account"}><UserRound aria-hidden="true" /><span>{locale === "zh" ? "我的账户" : locale === "es" ? "Mi cuenta" : "Account"}</span></a>
+            <a className="store-account-link" href="/account" aria-label={locale === "zh" ? "我的账户" : locale === "es" ? "Mi cuenta" : "Account"}><UserRound aria-hidden="true" /><span>{accountLabel ?? (locale === "zh" ? "我的账户" : locale === "es" ? "Mi cuenta" : "Account")}</span></a>
             <label className="store-destination"><MapPin aria-hidden="true" /><span>{t.deliverTo}</span>
               <select value={destination} onChange={(event) => setDestination(event.target.value as DestinationCode)} aria-label={t.deliverTo}>{Object.entries(destinations).map(([code, names]) => <option value={code} key={code}>{names[locale]}</option>)}</select>
             </label>
@@ -272,7 +290,7 @@ export default function Home() {
         <details className="market-help" id="shopping-help"><summary><h2>{t.shippingTitle}</h2><ChevronDown aria-hidden="true" /></summary><div className="market-help-grid">{t.shippingSteps.map(([title, body]) => <article key={title}><h3>{title}</h3><p>{body}</p></article>)}</div></details>
       </div>
 
-      <footer className="store-footer market-footer"><a className="brand footer-brand" href="#top"><span className="brand-mark" aria-hidden="true">M</span><span>MIOVA 妙物</span></a><p>{t.footer}<small>{t.currency}</small></p><nav aria-label={t.shoppingHelp}><a href="#products" onClick={resetFilters}>{t.all}</a><a href="/track">{t.track}</a><a href="#shopping-help" onClick={openShoppingHelp}>{t.shoppingHelp}</a><a href="#top">{t.backTop}</a></nav></footer>
+      <footer className="store-footer market-footer"><a className="brand footer-brand" href="#top"><span className="brand-mark" aria-hidden="true">M</span><span>{brandName}</span></a><p>{t.footer}<small>{t.currency}</small></p><nav aria-label={t.shoppingHelp}><a href="#products" onClick={resetFilters}>{t.all}</a><a href="/track">{t.track}</a><a href="#shopping-help" onClick={openShoppingHelp}>{t.shoppingHelp}</a><a href="#top">{t.backTop}</a></nav></footer>
 
       <Sheet open={Boolean(selectedProduct)} onOpenChange={(open) => !open && setSelectedProductId(null)}>
         <SheetContent className="store-detail-sheet market-sheet" closeLabel={t.close}>{selectedProduct && <>

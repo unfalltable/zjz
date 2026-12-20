@@ -32,12 +32,14 @@ export const orders = sqliteTable(
     updatedAt: text("updated_at").notNull(),
     reviewStatus: text("review_status").notNull().default("unreviewed"),
     reviewNote: text("review_note"),
+    customerUserId: text("customer_user_id"),
   },
   (table) => [
     uniqueIndex("idx_orders_owner_number").on(table.ownerId, table.orderNumber),
     uniqueIndex("idx_orders_owner_idempotency").on(table.ownerId, table.idempotencyKey),
     index("idx_orders_owner_status").on(table.ownerId, table.status),
     index("idx_orders_owner_review_created").on(table.ownerId, table.reviewStatus, table.createdAt),
+    index("idx_orders_owner_customer_user").on(table.ownerId, table.customerUserId, table.createdAt),
   ]
 );
 

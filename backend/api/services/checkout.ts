@@ -8,12 +8,13 @@ import { shipsToCountry } from "@shared/shipping";
 import type { FulfillmentMode } from "@shared/ops-types";
 import type { PaymentStatus } from "@backend/payments";
 import { variantLabel } from "@shared/variants";
+import { sendOrderSavedEmail } from "./order-email";
 
 export type CreateOrderResult =
   | { ok: true; orderNumber: string; paymentStatus: PaymentStatus; routeModes: FulfillmentMode[]; totalCents: number; inventoryReserved: false }
   | { ok: false; message: string; status: 409 | 422 | 503; code: string };
 
-export async function createPendingOrder(input: unknown): Promise<CreateOrderResult> {
+export async function createPendingOrder(input: unknown, context?: { customerUserId?: string | null }): Promise<CreateOrderResult> {
   if ((env as unknown as Record<string, string | undefined>).MIOVA_MAINTENANCE === "true") {
     return failure(503, "maintenance", "The store is being upgraded. Order saving is temporarily paused; keep your bag and retry shortly.");
   }
@@ -78,7 +79,15 @@ export async function createPendingOrder(input: unknown): Promise<CreateOrderRes
         parsed.data.postal, destinations[parsed.data.destination].en].filter(Boolean).join(", "),
       deliveryMethod: parsed.data.deliveryMethod, lineItems, subtotalCents, shippingCents,
       amountCents: subtotalCents + shippingCents, fulfillmentMode: routeModes[0], marketingOptIn: parsed.data.marketingOptIn,
+      customerUserId: context?.customerUserId && /^\d{1,20}$/.test(context.customerUserId) ? context.customerUserId : null,
     });
+    if (order.created) {
+      // Best-effort confirmation email; never blocks or fails order saving.
+      void sendOrderSavedEmail({
+        to: order.customerEmail, orderNumber: order.orderNumber, productName: order.productName,
+        amountCents: order.amountCents, currency: order.currency,
+      });
+    }
     // A draft is not a paid sale and does not reserve inventory. Payment/fulfillment remain separate.
     return success(order);
   } catch (error) {

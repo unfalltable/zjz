@@ -1,4 +1,4 @@
-# MIOVA 妙物
+# MIOBOO 妙布
 
 面向海外消费者的跨境购物项目。按已确认的方案：Web 商城保留 React / Vinext，App 使用 Flutter，服务端代码与管理页面统一放在 `backend/`，共用商品与订单逻辑。Web 商城已支持按后台开关和正式凭据启用 **Waffo** 与 **Stripe** 正式收款（默认关闭，缺凭据或关闭开关时不扣款、不假装支付成功），并提供 Stripe / PayPal / Airwallex 沙盒测试与 Resend 验证码邮件；详见 [支付接入说明](docs/payment-integration.md) 与 [新服务器操作说明](docs/waffo-resend-operations.md)。
 
@@ -109,11 +109,11 @@ Web 丢失下单响应时，进入独立恢复页面，先确认上一次保存�
 
 正式收款默认关闭，需同时具备服务端正式凭据、HTTPS `STOREFRONT_URL` 及后台 `/ops?view=payments` 的显式开关才向 Web 商城开放（支持 Waffo 托管收银台与 Stripe 托管 Checkout）。未付款订单保持 `pending` / `payment_pending`，不会允许后台推进发货；顾客打开正式付款页时预占库存，回调验签并反向查单核实币种与金额后才记为 `paid`；`miova-web` 定时巡检过期未终态会话并向支付商核对释库，管理后台订单详情页亦支持单笔手动对账。退款仍通过支付商人工处理，售后仅登记 `refund_pending`。Flutter App 尚未接入在线支付与正式会员登录。
 
-本次商务能力持续演进，但不代表已达到完整商用验收或大规模高并发验收。下一阶段仍需落实自动退款回调、商品批量运营、会员与订单归属关联、下单/发货通知邮件、税费估算、反滥用与分布式限流、异地加密备份/监控/压测及原生 App 签名上架。
+本次商务能力持续演进，但不代表已达到完整商用验收或大规模高并发验收。已打通会员会话下单归属（`orders.customer_user_id`）、`/account` 我的订单列表、可选直接密码注册（未配邮件时启用、配好邮件自动升级为邮箱验证码）以及基于 Resend 的下单/付款/发货交易通知邮件。下一阶段仍需落实自动退款回调、商品批量运营、税费估算、反滥用与分布式限流、异地加密备份/监控/压测及原生 App 签名上架。
 
-独立用户服务运行方式与环境变量见 `backend/api/README.md`；支持 SMTP 与 Resend（`ACCOUNT_EMAIL_PROVIDER=resend`）发送会员验证码，详见 [新服务器操作说明](docs/waffo-resend-operations.md)。不会自动装入商城 Worker 或公开部署。隔离用户测试不等于 MySQL/Redis/OAuth 联调成功。
+独立用户服务运行方式与环境变量见 `backend/api/README.md`；支持 SMTP 与 Resend（`ACCOUNT_EMAIL_PROVIDER=resend`）发送会员验证码，并支持在未配置邮件时通过 `ACCOUNT_DIRECT_REGISTER=true` 开放「邮箱 + 密码 + 图形验证码」直接注册，详见 [新服务器操作说明](docs/waffo-resend-operations.md)。不会自动装入商城 Worker 或公开部署。隔离用户测试不等于 MySQL/Redis/OAuth 联调成功。
 
-数据库访问代码与 Drizzle 表结构定义位于 `backend/api/db/`。商务迁移按 `backend/sql/meta/_journal.json` 执行版本化 SQL，目前已登记至 `0008_stripe_live_checkout.sql`（含 `0007_payment_configuration.sql` 支付配置/沙盒表与 `0008_stripe_live_checkout.sql` 正式收银台会话表），不改历史迁移。部署前应先备份数据库并在预发布验收后仅应用未执行项。
+数据库访问代码与 Drizzle 表结构定义位于 `backend/api/db/`。商务迁移按 `backend/sql/meta/_journal.json` 执行版本化 SQL，目前已登记至 `0009_customer_order_links.sql`（含 `0007` 支付配置/沙盒、`0008` 正式收银台会话与 `0009` 会员订单关联索引），不改历史迁移。部署前应先备份数据库并在预发布验收后仅应用未执行项。
 
 `backend/sql/数据库SQL.sql` 是其他开发者新增的用户模块 SQL，不属于 D1/Drizzle 商务迁移，不要把目录所有 `.sql` 混合执行。构建只打包 SQLite journal 明确引用的 SQL 与元数据，排除 MySQL 用户 SQL 和未登记文件。历史订单表的 `payment_status` 物理默认值仍保留，避免贸然重建历史表；本轮所有新订单 INSERT 均显式写入 `pending`。历史缺少请求摘要的旧幂等键不猜测内容匹配，返回 409 要求新的下单尝试。
 

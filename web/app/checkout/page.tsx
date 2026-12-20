@@ -1,5 +1,6 @@
 "use client";
 
+import { brandName } from "@shared/brand";
 import Image from "@/components/product-image";
 import { productOptionCopy } from "@/components/product-options";
 import { useEffect, useMemo, useRef, useState, useTransition, type ComponentProps, type FormEvent } from "react";
@@ -85,6 +86,7 @@ export default function CheckoutPage() {
   const [errors, setErrors] = useState<Partial<Record<FieldName, string>>>({});
   const [marketing, setMarketing] = useState(false);
   const [hydrated, setHydrated] = useState(false);
+  const [signedInUser, setSignedInUser] = useState<{ email: string | null; nickname: string } | null>(null);
   const [orderNumber, setOrderNumber] = useState<string | null>(null);
   const [receiptEmail, setReceiptEmail] = useState("");
   const providers = useCheckoutProviders();
@@ -124,6 +126,26 @@ export default function CheckoutPage() {
       setHydrated(true);
     }, 0);
     return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/account/me", {
+      method: "POST", credentials: "same-origin", cache: "no-store",
+      headers: { "Content-Type": "application/json" }, body: "{}",
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+    }).then(async (res) => {
+      if (!res.ok) return;
+      const body = await res.json().catch(() => null) as { success?: boolean; data?: { email?: string | null; nickname?: string | null } } | null;
+      if (controller.signal.aborted || !body?.success || !body.data) return;
+      const email = typeof body.data.email === "string" && body.data.email.trim() ? body.data.email.trim() : null;
+      const nickname = typeof body.data.nickname === "string" ? body.data.nickname.trim() : "";
+      setSignedInUser({ email, nickname });
+      if (email) {
+        setFields((current) => (current.email.trim() ? current : { ...current, email }));
+      }
+    }).catch(() => {});
+    return () => controller.abort();
   }, []);
 
   const cartLines = useMemo(
@@ -461,7 +483,7 @@ export default function CheckoutPage() {
   return (
     <main className="checkout-shell">
       <header className="checkout-header">
-        <a className="brand checkout-brand" href="/" aria-label="MIOVA 妙物 home"><span className="brand-mark" aria-hidden="true">M</span><span>MIOVA 妙物</span></a>
+        <a className="brand checkout-brand" href="/" aria-label={`${brandName} home`}><span className="brand-mark" aria-hidden="true">M</span><span>{brandName}</span></a>
         <label className="track-language"><Globe2 aria-hidden="true" /><span className="sr-only">{t.language}</span><select value={locale} onChange={(event) => setLocale(event.target.value as StoreLocale)} aria-label={t.language}><option value="en">English</option><option value="zh">中文</option><option value="es">Español</option></select></label>
       </header>
 
@@ -497,6 +519,7 @@ export default function CheckoutPage() {
           {step === 1 && (
             <form className="checkout-form" onSubmit={(event) => { event.preventDefault(); moveForward(); }} noValidate>
               <fieldset><legend>{t.contact}</legend>
+                {signedInUser && <p className="store-bag-notice" role="status">{locale === "zh" ? `已登录账户${signedInUser.nickname ? `（${signedInUser.nickname}）` : ""}，此订单将自动关联到「我的订单」。` : locale === "es" ? "Has iniciado sesión; este pedido se guardará en tu cuenta." : `Signed in${signedInUser.nickname ? ` as ${signedInUser.nickname}` : ""}. This order will appear in your account.`}</p>}
                 <CheckoutField label={t.email} name="email" type="email" value={fields.email} error={errors.email} autoComplete="email" onChange={updateField} onBlur={onBlur} />
                 <label className="checkout-check"><Checkbox checked={marketing} onCheckedChange={(checked) => setMarketing(checked === true)} /><span>{t.marketing}</span></label>
               </fieldset>

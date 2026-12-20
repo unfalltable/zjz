@@ -17,11 +17,18 @@ hashed = subprocess.run(["openssl", "passwd", "-6", "-stdin"], input=password+"\
                         stdout=subprocess.PIPE, check=True).stdout.strip()
 if not hashed.startswith("$6$"):
     raise SystemExit("Could not hash password.")
+def nginx_gid():
+    for candidate in ("www", "www-data", "nginx"):
+        try:
+            return grp.getgrnam(candidate).gr_gid
+        except KeyError:
+            continue
+    raise SystemExit("No nginx group (www, www-data, or nginx) found.")
 def save(name, data, nginx=False):
     with tempfile.NamedTemporaryFile(mode="w",dir=base,delete=False) as dest:
         dest.write(data)
         if nginx:
-            os.fchown(dest.fileno(),0,grp.getgrnam("www-data").gr_gid)
+            os.fchown(dest.fileno(),0,nginx_gid())
             os.fchmod(dest.fileno(),0o640)
     os.replace(dest.name,base/name)
 save("admin.auth","MIOVA_ADMIN_USERNAME=admin\nMIOVA_ADMIN_PASSWORD_SHA256="+digest+"\n")

@@ -6,6 +6,7 @@ import { shippingCountries, shippingMethods, shipsToCountry, type ShippingMethod
 import { isSupplierProductUrl } from "@shared/shipping";
 import type { FulfillmentMode } from "@shared/ops-types";
 import type { AdminAfterSale, AdminAfterSalesPage, AdminOrderDetail, AdminOrderLine, AdminOrderSummary, AdminOrdersPage, AdminShipment, CreateAfterSaleInput, CreateShipmentInput, OperationResult, ShipmentLineInput, UpdateAfterSaleInput, UpdateShipmentInput } from "@shared/admin-commerce";
+import { sendOrderPaidEmail, sendOrderShippedEmail } from "@backend/services/order-email";
 
 type Statement = ReturnType<ReturnType<typeof getD1>["prepare"]>;
 type RawOrder = AdminOrderSummary & { id: string; source: string; lineItemsJson: string | null; phone: string | null; postalCode: string | null; shippingAddress: string | null; deliveryMethod: string | null; shippingCents: number; fulfillmentMode: FulfillmentMode; reviewNote: string | null };
@@ -236,7 +237,14 @@ export async function createShipment(ownerId: string, number: string, expectedVe
   }
   statements.push(getD1().prepare(`INSERT INTO shipments(id,owner_id,order_id,fulfillment_mode,carrier_code,tracking_number,tracking_url,lines_json,status,note,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,'shipped',?,?,?)`).bind(crypto.randomUUID(), ownerId, order.id, input.fulfillmentMode, carrier.code, input.trackingNumber.trim(), carrier.trackingUrl, JSON.stringify(canonicalLines(input.lines)), input.note?.trim() || null, now, now));
   statements.push(getD1().prepare(`UPDATE orders SET status='handoff',progress=64,version=version+1,updated_at=? WHERE owner_id=? AND id=? AND version=? AND payment_status='paid' AND review_status='confirmed'`).bind(now, ownerId, order.id, order.version));
-  return atomic(ownerId, order, "shipment_dispatched", input.note?.trim() || null, { carrierCode: carrier.code, trackingNumber: input.trackingNumber.trim(), lines: canonicalLines(input.lines), source: "manual", stockDeducted: true }, guards, statements);
+  const result = await atomic(ownerId, order, "shipment_dispatched", input.note?.trim() || null, { carrierCode: carrier.code, trackingNumber: input.trackingNumber.trim(), lines: canonicalLines(input.lines), source: "manual", stockDeducted: true }, guards, statements);
+  if (result.ok && order.customerEmail) {
+    void sendOrderShippedEmail({
+      to: order.customerEmail, orderNumber: order.orderNumber, productName: order.productName,
+      carrierCode: carrier.code, trackingNumber: input.trackingNumber.trim(), trackingUrl: carrier.trackingUrl,
+    });
+  }
+  return result;
 }
 
 export async function updateShipment(ownerId: string, id: string, expectedVersion: number, input: UpdateShipmentInput): Promise<OperationResult> {
@@ -464,6 +472,12 @@ export async function settleStripeCheckout(ownerId: string, link: StripeOrderLin
   }
   const result = await atomic(ownerId, order, `${checkoutProvider(link)}_${state === "paid" ? "payment_confirmed" : "checkout_expired"}`,
     null, { reference: link.id, sessionId: link.sessionId, amountCents: link.amountCents }, guards, statements);
+  if (result.ok && state === "paid" && order.customerEmail) {
+    void sendOrderPaidEmail({
+      to: order.customerEmail, orderNumber: order.orderNumber, productName: order.productName,
+      amountCents: order.amountCents, currency: order.currency,
+    });
+  }
   if (!result.ok && (await lookupStripeLink(ownerId, link.id))?.state === state) return ok();
   return result;
 }
