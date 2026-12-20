@@ -1,3 +1,4 @@
+import { brandEnglish } from "@shared/brand";
 import { env } from "cloudflare:workers";
 import { HttpError } from "@backend/http/json";
 
@@ -72,7 +73,7 @@ export async function createStripeSession(ref: StripeReference) {
     "payment_method_types[0]": "card",
     "line_items[0][price_data][currency]": "usd",
     "line_items[0][price_data][unit_amount]": String(ref.amountCents),
-    "line_items[0][price_data][product_data][name]": `MIOVA order ${ref.orderNumber}`,
+    "line_items[0][price_data][product_data][name]": `${brandEnglish} order ${ref.orderNumber}`,
     "line_items[0][quantity]": "1",
   });
   return verifySession(await stripeRequest(sessions, {

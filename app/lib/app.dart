@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:go_router/go_router.dart';
 
+import 'l10n/strings.dart';
 import 'state/store_model.dart';
 import 'ui/checkout.dart';
 import 'ui/shop.dart';
@@ -53,7 +54,7 @@ class _MiovaAppState extends State<MiovaApp> {
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: widget.model,
     builder: (context, _) => MaterialApp.router(
-      title: '沃米',
+      title: storeBrandName,
       debugShowCheckedModeBanner: false,
       routerConfig: _router,
       theme: miovaTheme(Brightness.light),

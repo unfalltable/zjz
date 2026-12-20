@@ -1,3 +1,4 @@
+import { brandEnglish } from "@shared/brand";
 import { env } from "cloudflare:workers";
 import { Environment, Waffo, type HttpTransport } from "@waffo/waffo-node";
 import { HttpError } from "@backend/http/json";
@@ -70,7 +71,7 @@ export async function createWaffoSession(link: StripeOrderLink, email: string) {
   try {
     const response = await client.order().create({
       paymentRequestId: link.id, merchantOrderId: link.orderNumber, orderCurrency: "USD",
-      orderAmount: (link.amountCents / 100).toFixed(2), orderDescription: "MIOVA " + link.orderNumber,
+      orderAmount: (link.amountCents / 100).toFixed(2), orderDescription: `${brandEnglish} ${link.orderNumber}`,
       orderRequestedAt: new Date((link.expiresAt - 45 * 60) * 1000).toISOString(),
       orderExpiredAt: new Date(link.expiresAt * 1000).toISOString(),
       successRedirectUrl: back, failedRedirectUrl: back, cancelRedirectUrl: back,

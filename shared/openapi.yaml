@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: MIOVA Commerce API
+  title: MIOBOO Commerce API
   version: 1.0.0
   description: Guest storefront API. Database prices and available stock are server-authoritative; payment is disabled. Saved orders are unreserved drafts, not confirmed sales. Browser calls require same origin.
 paths:

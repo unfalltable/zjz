@@ -37,9 +37,12 @@ class StoreShell extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          '沃米',
-          style: TextStyle(fontWeight: FontWeight.w900),
+        title: const FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            storeBrandName,
+            style: TextStyle(fontWeight: FontWeight.w900),
+          ),
         ),
         actions: [
           PopupMenuButton<String>(
@@ -466,7 +469,7 @@ class _ProductScreenState extends State<ProductScreen> {
         (product.variants.isNotEmpty || selectedSku == null);
     return Scaffold(
       appBar: AppBar(
-        title: Text(product?.name ?? '沃米'),
+        title: Text(product?.name ?? storeBrandName),
         leading: IconButton(
           tooltip: copy.t('back'),
           icon: const Icon(Icons.arrow_back),

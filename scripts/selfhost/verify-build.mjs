@@ -44,6 +44,11 @@ async function start(surface) {
 }
 try {
   const web = await start("web");
+  for (const route of ["/", "/checkout", "/track"]) {
+    const response = await fetch(web + route);
+    assert.equal(response.status, 200, route);
+    assert.match(await response.text(), /MIOBOO 妙布/, `Missing storefront brand on ${route}`);
+  }
   const catalogResponse = await fetch(`${web}/api/v1/catalog`);
   assert.equal(catalogResponse.status, 200);
   const catalog = await catalogResponse.json();
@@ -62,6 +67,7 @@ try {
   const valid = await (await fetch(`${admin}/ops`, { headers: {
     Authorization: `Basic ${Buffer.from(`build-test:${password}`).toString("base64")}`,
   } })).text();
+  assert.match(valid, /MIOBOO 妙布/, "Missing administration brand.");
   assert.equal(valid.includes(email), true, "Valid private admin must reach real owner workspace.");
   assert.equal(valid.includes("Operations workspace unavailable"), false);
   const operatorHeaders = { Authorization: `Basic ${Buffer.from(`build-test:${password}`).toString("base64")}` };
@@ -118,6 +124,7 @@ try {
   const soldPage = await fetch(`${web}/product/variant-green`);
   assert.equal(soldPage.status, 200);
   const soldMarkup = await soldPage.text();
+  assert.match(soldMarkup, /MIOBOO 妙布/, "Missing product brand.");
   assert.match(soldMarkup, /value="variant-green"[^>]*selected/, "A sold-out child deep link must not switch SKU.");
   assert.match(soldMarkup, /\/product\/variant-root/, "Child metadata retains the canonical listing.");
   const draft = {

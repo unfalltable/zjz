@@ -1,11 +1,11 @@
 {
-    "name": "沃米",
-    "short_name": "沃米",
+    "name": "MIOBOO 妙布",
+    "short_name": "MIOBOO 妙布",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#ffffff",
     "theme_color": "#3847e7",
-    "description": "沃米 multi-platform shopping client.",
+    "description": "MIOBOO 妙布 multi-platform shopping client.",
     "orientation": "any",
     "prefer_related_applications": false,
     "icons": [

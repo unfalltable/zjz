@@ -6,7 +6,7 @@
 
 ---
 
-**Project:** MIOVA 妙物
+**Project:** MIOBOO 妙布
 **Generated:** 2026-09-24 15:38:19
 **Category:** E-commerce Luxury
 **Design Dials:** Variance 7/10 (Balanced / Modern) | Motion 5/10 (Standard) | Density 6/10 (Standard)

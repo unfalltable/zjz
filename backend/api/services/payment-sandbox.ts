@@ -1,3 +1,4 @@
+import { brandEnglish } from "@shared/brand";
 import { env } from "cloudflare:workers";
 import { PayPalSandbox, PayPalSandboxError } from "@backend/paypal-sandbox.mts";
 import type { PaymentProviderId, SandboxState } from "@shared/payment-settings";
@@ -7,7 +8,7 @@ const stripeOrigin = "https://api.stripe.com";
 const airOrigin = "https://api.sandbox.airwallex.com";
 const stripePath = "/v1/checkout/sessions";
 const airPath = "/api/v1/checkout/checkout_sessions";
-const title = "MIOVA sandbox payment test";
+const title = `${brandEnglish} sandbox payment test`;
 const amountCents = 100;
 const stripeKey = /^(?:sk|rk)_test_[a-zA-Z0-9_]+$/;
 const stripeId = /^cs_test_[a-zA-Z0-9_]{1,180}$/;

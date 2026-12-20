@@ -1,5 +1,6 @@
 "use client";
 
+import { brandEnglish, brandName } from "@shared/brand";
 import { useActionState, useEffect, useState } from "react";
 import {
   ArrowLeft,
@@ -141,14 +142,14 @@ export function TrackClient({ initialOrderNumber, returnedFromPayment }: { initi
   return (
     <main className="track-shell">
       <header className="track-header">
-        <a className="brand checkout-brand" href="/" aria-label="MIOVA 妙物 home"><span className="brand-mark" aria-hidden="true">M</span><span>MIOVA 妙物</span></a>
+        <a className="brand checkout-brand" href="/" aria-label={`${brandName} home`}><span className="brand-mark" aria-hidden="true">M</span><span>{brandName}</span></a>
         <label className="track-language"><Globe2 aria-hidden="true" /><span className="sr-only">{t.language}</span><select value={locale} onChange={(event) => setLocale(event.target.value as Locale)} aria-label={t.language}><option value="en">EN</option><option value="zh">简中</option><option value="es">ES</option></select></label>
       </header>
 
       <div className="track-grid">
         <section className="track-search" aria-labelledby="track-title">
           <a href="/" className="checkout-back"><ArrowLeft aria-hidden="true" />{t.back}</a>
-          <p className="checkout-kicker">MIOVA / TRACKING</p>
+          <p className="checkout-kicker">{brandEnglish} / TRACKING</p>
           <h1 id="track-title">{t.title}</h1>
           <p className="track-intro">{t.body}</p>
           {canRecover && <a className="checkout-secondary-link" href="/checkout?recover=1">{commerceCopy(locale).recoverCheckout}</a>}

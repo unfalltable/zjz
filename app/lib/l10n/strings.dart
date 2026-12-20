@@ -1,3 +1,5 @@
+const storeBrandName = 'MIOBOO 妙布';
+
 class Copy {
   Copy(this.locale);
   final String locale;
@@ -49,7 +51,7 @@ class Copy {
     'wear': {'en': 'Style & everyday', 'zh': '穿搭日用', 'es': 'Estilo'},
     'heading': {
       'en': 'Little things. Great finds.',
-      'zh': '生活有趣，沃米相伴。',
+      'zh': '生活有趣，妙布相伴。',
       'es': 'Pequeñas cosas. Grandes hallazgos.',
     },
     'curated': {

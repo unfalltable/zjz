@@ -1,3 +1,4 @@
+import { brandName } from "@shared/brand";
 import { cache } from "react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -17,12 +18,12 @@ const loadProduct = cache(async (id: string) => {
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   const { id } = await params;
   const product = await loadProduct(id);
-  if (!product) return { title: "Product not found — MIOVA 妙物", robots: { index: false, follow: true } };
+  if (!product) return { title: `Product not found — ${brandName}`, robots: { index: false, follow: true } };
   return {
-    title: `${product.name} — MIOVA 妙物`,
+    title: `${product.name} — ${brandName}`,
     description: product.description.en,
     alternates: { canonical: `/product/${encodeURIComponent(product.listingId ?? product.id)}` },
-    openGraph: { title: `${product.name} — MIOVA 妙物`, description: product.description.en, type: "website" },
+    openGraph: { title: `${product.name} — ${brandName}`, description: product.description.en, type: "website" },
     twitter: { card: "summary", title: product.name, description: product.description.en },
   };
 }

@@ -1,6 +1,6 @@
 # Flutter App override
 
-This shopping client extends the actual cobalt/ink MIOVA storefront, not the earlier generated luxury-brand landing-page pattern. Product discovery and checkout take priority over brand storytelling.
+This shopping client extends the actual cobalt/ink MIOBOO storefront, not the earlier generated luxury-brand landing-page pattern. Product discovery and checkout take priority over brand storytelling.
 
 - Material 3 controls, semantic theme colors; cobalt seed `#3847e7`, light/dark paired.
 - Search, categories and product cards; no platform capability marketing on the customer home.
