@@ -244,3 +244,32 @@ test('invalid avatar content and storage quotas do not produce usable files or c
   }
   assert.deepEqual(await readdir(directory), []); assert.equal(value.users[0].avatar_url, null);
 });
+
+test('direct password signup works only when enabled and email delivery is unconfigured, requires captcha and issues a Web session', async t => {
+  const disabled = fixture();
+  const { request: disabledReq } = await server(t, disabled);
+  const disabledCaptcha = await disabled.common.setCaptchaToken({ ip: '127.0.0.1' });
+  assert.equal((await disabledReq('/api/account/email/register/direct', { email: 'direct@example.test', password: 'A-test-password-2026', captcha_token: disabledCaptcha })).status, 403);
+
+  const enabled = fixture({ ACCOUNT_DIRECT_REGISTER: 'true', ACCOUNT_COOKIE_SECURE: 'true' });
+  const { request: enabledReq } = await server(t, enabled);
+  assert.equal((await enabledReq('/api/account/config', {}, {}, 'GET')).body.data.direct_register, true);
+  assert.equal((await enabledReq('/api/account/email/register/direct', { email: 'direct@example.test', password: 'A-test-password-2026' })).status, 400);
+  const captcha = await enabled.common.setCaptchaToken({ ip: '127.0.0.1' });
+  const created = await enabledReq('/api/account/email/register/direct', { email: 'Direct@Example.Test', password: 'A-test-password-2026', nickname: 'Direct Buyer', captcha_token: captcha, platform: 'web' });
+  assert.equal(created.status, 201);
+  assert.equal(created.body.data.user.email, 'direct@example.test');
+  assert.equal(created.body.data.token, undefined);
+  assert.match(created.response.headers.get('set-cookie'), /HttpOnly/);
+  // Duplicate email is rejected cleanly.
+  const dupCaptcha = await enabled.common.setCaptchaToken({ ip: '127.0.0.1' });
+  assert.equal((await enabledReq('/api/account/email/register/direct', { email: 'direct@example.test', password: 'A-test-password-2026', captcha_token: dupCaptcha })).status, 409);
+
+  // Automatically disabled once email delivery becomes configured.
+  const withEmail = fixture({ ACCOUNT_DIRECT_REGISTER: 'true' });
+  withEmail.dependencies.delivery = { capabilities: { email: true, sms: false } };
+  const { request: emailReq } = await server(t, withEmail);
+  assert.equal((await emailReq('/api/account/config', {}, {}, 'GET')).body.data.direct_register, false);
+  const c2 = await withEmail.common.setCaptchaToken({ ip: '127.0.0.1' });
+  assert.equal((await emailReq('/api/account/email/register/direct', { email: 'another@example.test', password: 'A-test-password-2026', captcha_token: c2 })).status, 403);
+});

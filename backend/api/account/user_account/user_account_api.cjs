@@ -56,6 +56,28 @@ function createUserAccountRouter(common) {
     res.status(201).json({ success: true, message: '注册成功', data: await issueSession(req, res, user) });
   });
 
+  // Optional direct email+password+captcha signup when email OTP delivery is not
+  // configured yet. Automatically disabled once email delivery is configured.
+  post('email/register/direct', async (req, res) => {
+    if (!config.directRegisterEnabled || common.delivery?.capabilities.email) {
+      fail(403, 'direct_register_disabled', '请通过邮箱验证码完成注册。');
+    }
+    await limited(req, 'register', 10);
+    const target = email(req.body.email);
+    const secret = password(req.body.password);
+    const nickname = clean(req.body.nickname ?? '', 100);
+    if (nickname === null) fail(400, 'nickname_invalid', '昵称无效。');
+    await challenge(req);
+    const hash = await bcrypt.hash(secret, 12);
+    const [result] = await dbPool.execute(
+      `INSERT INTO users (email, phone, phone_country_code, password, nickname, status, auth_version, country, created_at, updated_at, last_login_at, last_login_ip) VALUES (?, NULL, NULL, ?, ?, 1, 0, ?, NOW(), NOW(), NOW(), ?)`,
+      [target, hash, nickname, clean(req.body.country ?? '', 100), String(req.ip || '').slice(0, 45)]
+    );
+    const user = await findById(String(result.insertId));
+    if (!user) fail(503, 'account_service_unavailable', '账号创建后暂时无法登录，请稍后重试。');
+    res.status(201).json({ success: true, message: '注册成功', data: await issueSession(req, res, user, 'email') });
+  });
+
   post('login/password', async (req, res) => {
     await limited(req, 'password_login', 10); await challenge(req);
     const user = await findAccount(req.body);

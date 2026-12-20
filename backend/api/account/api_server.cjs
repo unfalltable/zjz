@@ -29,6 +29,7 @@ function createAccountApp(dependencies) {
   app.get('/api/account/config', (_req, res) => {
     const providers = oauthConfiguration(common);
     const data = { email: Boolean(delivery.capabilities.email), sms: Boolean(delivery.capabilities.sms), google: Boolean(providers.google), apple: Boolean(providers.apple), password: true,
+      direct_register: Boolean(common.config.directRegisterEnabled && !delivery.capabilities.email),
       avatar: Boolean(common.config.uploadPath), codes: { email: delivery.capabilities.email ? 'configured' : 'not_configured', sms: delivery.capabilities.sms ? 'configured' : 'not_configured', google: providers.google ? 'configured' : 'not_configured', apple: providers.apple ? 'configured' : 'not_configured' } };
     res.json({ success: true, message: 'ok', data });
   });

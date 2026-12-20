@@ -49,7 +49,8 @@ function readConfig(environment = process.env) {
   if (!production && !allowedOrigins.length) allowedOrigins.push('http://localhost:5173', 'http://127.0.0.1:5173');
   return { production, publicOrigin, allowedOrigins, secureCookie: production || publicOrigin?.startsWith('https:') || environment.ACCOUNT_COOKIE_SECURE === 'true',
     sessionTTL: 30 * 24 * 60 * 60, sessionMaxAge: 90 * 24 * 60 * 60, uploadPath: environment.ACCOUNT_UPLOAD_PATH || '',
-    profileBirthEnabled: environment.ACCOUNT_PROFILE_BIRTH_ENABLED === 'true', oauthEnabled: environment.ACCOUNT_OAUTH_ENABLED === 'true', env: environment };
+    profileBirthEnabled: environment.ACCOUNT_PROFILE_BIRTH_ENABLED === 'true', oauthEnabled: environment.ACCOUNT_OAUTH_ENABLED === 'true',
+    directRegisterEnabled: environment.ACCOUNT_DIRECT_REGISTER === 'true', env: environment };
 }
 function tokenFrom(req) {
   const header = req.headers?.authorization;

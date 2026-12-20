@@ -281,3 +281,14 @@ test("non-JSON or invalid upstream response contracts are server errors, not inv
     assert.equal(response.status, status); assert.deepEqual(cookies(response), []); assert.doesNotMatch(await response.text(), /private upstream failure/);
   }
 });
+
+test("gateway allows direct email registration route and preserves boolean direct_register capability", async () => {
+  const cfg = rig({}, () => Response.json({ success: true, data: { email: false, sms: false, google: false, apple: false, password: true, direct_register: true, avatar: true, codes: { email: "not_configured" } } }));
+  const cfgRes = await cfg.handle(request("config", { method: "GET" }), "config");
+  assert.equal(cfgRes.status, 200);
+  assert.equal((await cfgRes.json()).data.direct_register, true);
+  const reg = rig({}, () => jsonWithCookies({ success: true, data: { user_id: "42" } }, [`token=${session}`], 201));
+  const regRes = await reg.handle(request("email/register/direct", { body: { email: "new@example.test", password: "A-test-password-2026", captcha_token: "c".repeat(64) } }), "email/register/direct");
+  assert.equal(regRes.status, 201);
+  assert.match(cookies(regRes)[0], /^miova_customer_session=/);
+});

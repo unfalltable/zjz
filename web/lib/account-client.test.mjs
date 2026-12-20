@@ -19,5 +19,7 @@ test("common account failures are localized without showing internal upstream er
   assert.match(accountErrorMessage(error, "en"), /incorrect/);
   assert.match(accountErrorMessage(error, "zh"), /错误/);
   assert.match(accountErrorMessage(error, "es"), /incorrecto/);
+  assert.match(accountErrorMessage(new AccountClientError("delivery_cooldown", "raw"), "en"), /wait a minute/i);
+  assert.match(accountErrorMessage(new AccountClientError("direct_register_disabled", "raw"), "zh"), /邮箱验证码/);
   assert.doesNotMatch(accountErrorMessage(new AccountClientError("new_unknown_code", "未知错误细节"), "en"), /未知/);
 });

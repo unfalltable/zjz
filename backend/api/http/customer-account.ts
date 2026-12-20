@@ -8,7 +8,7 @@ const stateCookie = "account_oauth_state";
 const postPaths = new Set([
   "captcha/image", "captcha/image/verify", "captcha/slider", "captcha/slider/verify",
   "email/send-code", "phone/send-code", "email/login/send-code", "phone/login/send-code", "backup-email/send-code",
-  "email/register", "phone/register", "login/password", "login/email/code", "login/phone/code",
+  "email/register", "email/register/direct", "phone/register", "login/password", "login/email/code", "login/phone/code",
   "me", "nickname", "avatar", "restrictions", "token/check", "token/refresh", "logout",
   "backup-email/bind", "backup-email/delete", "password/change", "password/reset",
   "email/bind", "phone/bind", "email/unbind", "phone/unbind", "oauth/bind", "oauth/unbind", "delete/apply",
@@ -149,6 +149,7 @@ export function createCustomerAccountGateway(runtime: Runtime, transport: Transp
         // apply the credential-field stripper to this explicit public contract.
         const data: Record<string, unknown> = Object.fromEntries(names.map(name => [name, config[name]]));
         if (typeof config.avatar === "boolean") data.avatar = config.avatar;
+        if (typeof config.direct_register === "boolean") data.direct_register = config.direct_register;
         const codes = config.codes as Record<string, unknown> | undefined;
         if (codes && typeof codes === "object") data.codes = Object.fromEntries(["email", "sms", "google", "apple"].filter(name => ["configured", "not_configured"].includes(String(codes[name]))).map(name => [name, codes[name]]));
         return new Response(JSON.stringify({ success: true, data }), { status: 200, headers: outgoing });
@@ -160,6 +161,63 @@ export function createCustomerAccountGateway(runtime: Runtime, transport: Transp
       return reply("Account service is temporarily unavailable. Please try again later.", 503, "account_unavailable");
     }
   };
+}
+
+export type VerifiedCustomerSession = {
+  userId: string;
+  email: string | null;
+  nickname: string;
+};
+
+/** Resolve the authenticated storefront customer strictly from the HttpOnly session cookie via loopback account API. */
+export async function resolveCustomerSession(
+  cookieHeader: string | null | undefined,
+  options: { runtime?: Runtime; transport?: Transport; origin?: string | null } = {},
+): Promise<VerifiedCustomerSession | null> {
+  const rt = options.runtime ?? (env as unknown as Runtime);
+  if (rt.APP_SURFACE !== "web" || rt.MIOVA_RUNTIME !== "node" || rt.MIOVA_MAINTENANCE === "true") return null;
+  if (!cookieHeader) return null;
+  const parsedCookies = new Map(cookieHeader.split(";").map(entry => {
+    const i = entry.indexOf("=");
+    return i < 0 ? ["", ""] as const : [entry.slice(0, i).trim(), entry.slice(i + 1).trim()] as const;
+  }));
+  const sessionToken = parsedCookies.get(cookieName);
+  if (!sessionToken || !/^[a-f0-9]{64}$/i.test(sessionToken)) return null;
+  let base: URL;
+  try {
+    base = new URL(rt.ACCOUNT_API_URL ?? "");
+    if (base.protocol !== "http:" || !["127.0.0.1", "[::1]"].includes(base.hostname) ||
+      base.username || base.password || base.search || base.hash || base.pathname !== "/") return null;
+  } catch { return null; }
+  let originHeader = options.origin?.trim() || "";
+  if (!originHeader) {
+    try { originHeader = new URL(rt.STOREFRONT_URL ?? "").origin; } catch { originHeader = ""; }
+  }
+  if (!originHeader) return null;
+  const transport = options.transport ?? fetch;
+  try {
+    const response = await transport(new URL("/api/account/me", base), {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        Origin: originHeader,
+        Cookie: `token=${sessionToken}`,
+      },
+      body: JSON.stringify({ platform: "web" }),
+      redirect: "manual",
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) { await response.body?.cancel(); return null; }
+    const payload = await response.json() as { success?: boolean; data?: Record<string, unknown> };
+    const userId = payload?.success === true ? payload.data?.user_id : null;
+    if (typeof userId !== "string" || !/^\d{1,20}$/.test(userId)) return null;
+    const email = typeof payload.data?.email === "string" ? payload.data.email : null;
+    const nickname = typeof payload.data?.nickname === "string" ? payload.data.nickname : "";
+    return { userId, email, nickname };
+  } catch {
+    return null;
+  }
 }
 
 export async function handleCustomerAccount(request: Request, context: { params: Promise<{ path: string[] }> }) {
