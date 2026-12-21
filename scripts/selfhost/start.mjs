@@ -26,7 +26,18 @@ if (surface === "admin" && (!process.env.MIOVA_ADMIN_USERNAME ||
 process.env.NODE_ENV = "production";
 process.env.APP_SURFACE = surface;
 process.env.MIOVA_RUNTIME = "node";
-process.env.VINEXT_TRUSTED_HOSTS = surface === "web" ? publicUrl.host : "localhost:8081,127.0.0.1:8081";
+let adminTrustedHosts = "localhost:8081,127.0.0.1:8081";
+if (surface === "admin" && process.env.ADMIN_PUBLIC_URL?.trim()) {
+  const adminUrl = new URL(process.env.ADMIN_PUBLIC_URL.trim());
+  if (
+    adminUrl.protocol !== "https:" || adminUrl.username || adminUrl.password ||
+    adminUrl.pathname !== "/" || adminUrl.search || adminUrl.hash
+  ) {
+    throw new Error("ADMIN_PUBLIC_URL must be a bare HTTPS origin.");
+  }
+  adminTrustedHosts += `,${adminUrl.host}`;
+}
+process.env.VINEXT_TRUSTED_HOSTS = surface === "web" ? publicUrl.host : adminTrustedHosts;
 process.env.VINEXT_TRUST_PROXY = "1";
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const outDir = path.join(root, surface === "admin" ? "backend/backend_web" : "web", "dist-node");
