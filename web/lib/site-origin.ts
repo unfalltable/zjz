@@ -9,7 +9,7 @@ export function storefrontOrigin(): string {
       if (url.protocol === "https:" || url.protocol === "http:") return url.origin;
     }
   } catch { /* Fall back to canonical storefront origin. */ }
-  return "https://pnfall.com";
+  return "https://mioboo.com";
 }
 
 export function supportContactEmail(): string | null {
